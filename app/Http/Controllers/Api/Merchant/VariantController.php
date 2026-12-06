@@ -80,7 +80,6 @@ class VariantController extends Controller
             'title' => 'required|string|max:75',
             'price' => 'required|numeric|min:0',
             'active' => 'sometimes|boolean',
-            'is_default' => 'sometimes|boolean',
         ]);
 
         DB::transaction(function () use ($request, $header, $choiceId, $data) {
@@ -89,20 +88,13 @@ class VariantController extends Controller
                 ? $header->product_details()->make(['markdown_price' => $request->input('markdown_price')])
                 : $header->product_details()->findOrFail($choiceId);
             $active = (bool) ($data['active'] ?? $choice->active ?? true);
-            $isDefault = $active && (bool) ($data['is_default'] ?? $choice->is_default);
 
             $choice->fill([
                 'title' => $data['title'],
                 'price' => $data['price'],
                 'price_comm' => $data['price'] * .15,
                 'active' => $active,
-                'is_default' => $isDefault,
             ])->save();
-
-            if ($isDefault && ! $header->is_multiple) {
-                $header->product_details()->reorder()->whereKeyNot($choice->id)
-                    ->where('is_default', true)->update(['is_default' => false]);
-            }
         });
 
         return response()->json(['status' => 1, 'message' => 'Choice saved successfully.']);

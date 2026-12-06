@@ -150,7 +150,6 @@ class StaffController extends Controller
                         'id' => $detail->id,
                         'name' => $detail->title,
                         'price' => (int) round((float) str_replace(',', '', $detail->getPrice()) * 100),
-                        'is_default' => (bool) $detail->is_default,
                     ]),
                 ]),
             ]) : [],

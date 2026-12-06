@@ -129,8 +129,7 @@ export default {
       this.customError = '';
       const options = {};
       for (const group of product.variants) {
-        const defaultIds = group.options.filter(option => option.is_default).map(option => option.id);
-        options[group.id] = group.multiple ? defaultIds : (defaultIds[0] ?? '');
+        options[group.id] = group.multiple ? [] : '';
       }
       this.draft = {product, qty: 1, options, instruction: '', key: requestId()};
       this.focusCustomizer();

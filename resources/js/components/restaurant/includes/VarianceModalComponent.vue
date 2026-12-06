@@ -185,10 +185,7 @@ export default {
       this.product = product;
       const selections = {};
       for (const variant of this.availableVariants) {
-        const defaults = variant.product_details
-          .filter(detail => detail.is_default)
-          .map(detail => variant.id + '|' + detail.id);
-        selections[variant.id] = variant.is_multiple ? defaults : (defaults[0] ?? '');
+        selections[variant.id] = variant.is_multiple ? [] : '';
       }
       this.selections = selections;
     },

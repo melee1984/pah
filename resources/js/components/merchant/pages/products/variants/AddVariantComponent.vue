@@ -8,16 +8,15 @@
             <div class="panel-heading"><h4>Choices <span class="count-badge">{{ details.length }}</span></h4><p>Select a choice to edit its name or price.</p></div>
             <div class="choices-table-wrap">
               <table class="choices-table">
-                <thead><tr><th>Choice</th><th>Extra price</th><th>Pahatud commission (15%)</th><th>Availability</th><th>Default</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th>Choice</th><th>Extra price</th><th>Pahatud commission (15%)</th><th>Availability</th><th><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody>
-                  <tr v-if="isLoading"><td colspan="6" class="empty-row">Loading choices…</td></tr>
-                  <tr v-else-if="!details.length"><td colspan="6" class="empty-row"><i class="fas fa-list-ul" aria-hidden="true"></i><strong>No choices yet</strong><span>Add the first option using the form.</span></td></tr>
+                  <tr v-if="isLoading"><td colspan="5" class="empty-row">Loading choices…</td></tr>
+                  <tr v-else-if="!details.length"><td colspan="5" class="empty-row"><i class="fas fa-list-ul" aria-hidden="true"></i><strong>No choices yet</strong><span>Add the first option using the form.</span></td></tr>
                   <tr v-for="detail in details" :key="detail.id">
                     <td class="choice-name">{{ detail.title }}</td>
                     <td>{{ formatPrice(detail.price) }}</td>
                     <td class="commission-cell">{{ formatPrice(detail.price_comm == null ? Number(detail.price) * commissionRate : detail.price_comm) }}</td>
                     <td>{{ Number(detail.active) === 1 ? 'Available' : 'Unavailable' }}</td>
-                    <td><span v-if="detail.is_default && Number(detail.active) === 1" class="default-pill">Selected</span><span v-else class="muted-dash">—</span></td>
                     <td class="row-actions"><button type="button" :aria-label="'Edit ' + detail.title" @click="editVariantDetails(detail)"><i class="fas fa-pen" aria-hidden="true"></i></button><button type="button" class="delete-icon" :aria-label="'Delete ' + detail.title" @click="deleteVariantDetails(detail)"><i class="fas fa-trash" aria-hidden="true"></i></button></td>
                   </tr>
                 </tbody>
@@ -32,11 +31,11 @@
               <div class="commission-note" aria-live="polite"><span><i class="fas fa-info-circle" aria-hidden="true"></i> Pahatud commission <small>15% of the additional price</small></span><strong>{{ formatPrice(commissionAmount) }}</strong></div>
               <label class="default-toggle mb-2" for="choice-active">
                 <span><strong>Available</strong><small>Show this choice to customers.</small></span>
-                <span class="switch"><input id="choice-active" v-model="field.active" type="checkbox" @change="updateAvailability"><span></span></span>
+                <span class="switch"><input id="choice-active" v-model="field.active" type="checkbox"><span></span></span>
               </label>
-              <label class="default-toggle" for="choice-default">
-                <span><strong>Selected by default</strong><small>{{ field.active ? 'Preselect this choice for customers.' : 'Make this choice available first.' }}</small></span>
-                <span class="switch"><input id="choice-default" v-model="field.is_default" type="checkbox" :disabled="!field.active"><span></span></span>
+              <label class="default-toggle default-toggle-disabled" for="choice-default">
+                <span><strong>Selected by default</strong><small id="choice-default-note">This feature is not yet implemented.</small></span>
+                <span class="switch"><input id="choice-default" type="checkbox" aria-describedby="choice-default-note" disabled><span></span></span>
               </label>
               <div class="form-actions"><button v-if="isEditing" type="button" class="cancel-button" @click="clearForm">Cancel edit</button><button type="submit" class="save-button" :disabled="isSubmit"><i :class="isSubmit ? 'fas fa-spinner fa-spin' : (isEditing ? 'fas fa-check' : 'fas fa-plus')" aria-hidden="true"></i> {{ isSubmit ? 'Saving…' : (isEditing ? 'Save choice' : 'Add choice') }}</button></div>
             </div>
@@ -51,7 +50,7 @@
 <script>
 import { Modal } from 'bootstrap';
 
-const newChoice = () => ({ title: '', price: '', active: true, is_default: false });
+const newChoice = () => ({ title: '', price: '', active: true });
 
 export default {
   props: { product_header_id: { type: [Number, String], default: '' } },
@@ -73,9 +72,6 @@ export default {
   },
   methods: {
     formatPrice(value) { return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value) || 0); },
-    updateAvailability() {
-      if (!this.field.active) this.field.is_default = false;
-    },
     openModalView() { this.clearForm(); this.modalInstance.show(); },
     closeModalView() { this.modalInstance.hide(); },
     reloadVariantDetails(headerId) {
@@ -120,7 +116,6 @@ export default {
         title: detail.title,
         price: detail.price,
         active: Number(detail.active) === 1,
-        is_default: Number(detail.active) === 1 && Boolean(detail.is_default),
       };
       this.errors = {};
       this.$nextTick(() => this.$el.querySelector('#choice-title')?.focus());
@@ -145,6 +140,8 @@ export default {
 .modal-body { display: grid; gap: 1.2rem; grid-template-columns: minmax(0,1.25fr) minmax(270px,.75fr); padding: 1.4rem; }.choices-panel,.choice-form { border: 1px solid #ece8e4; border-radius: 11px; min-width: 0; overflow: hidden; }.panel-heading { border-bottom: 1px solid #f0ece8; padding: 1rem; }.panel-heading h4,.form-heading h4 { color: var(--admin-ink); font-size: .9rem; font-weight: 800; margin: 0 0 .25rem; }.panel-heading p,.form-heading p { color: var(--admin-muted); font-size: .72rem; margin: 0; }.count-badge { background: #fff0ee; border-radius: 100px; color: var(--admin-red); font-size: .68rem; padding: .25rem .45rem; }.choices-table-wrap { overflow-x: auto; }.choices-table { border-collapse: collapse; font-size: .75rem; min-width: 450px; width: 100%; }.choices-table th { background: #faf9f8; color: #7c8589; font-size: .65rem; font-weight: 800; letter-spacing: .05em; padding: .7rem .9rem; text-align: left; text-transform: uppercase; }.choices-table td { border-top: 1px solid #f0ece8; color: #5b6569; padding: .8rem .9rem; }.choices-table .choice-name { color: var(--admin-ink); font-weight: 700; }.default-pill { background: #e8f6ee; border-radius: 100px; color: #2a8155; font-size: .66rem; font-weight: 700; padding: .3rem .5rem; }.muted-dash { color: #b2b9bc; }.row-actions { white-space: nowrap; }.row-actions button { background: #f7f8f8; border: 0; border-radius: 7px; color: #6e777b; height: 29px; margin-left: .3rem; width: 29px; }.row-actions button:hover { background: #fff0ee; color: var(--admin-red); }.row-actions button.delete-icon:hover { color: #bd2c27; }.empty-row { color: #899196; padding: 2.5rem 1rem !important; text-align: center; }.empty-row i,.empty-row strong,.empty-row span { display: block; }.empty-row i { color: #c7cdd0; font-size: 1.4rem; margin-bottom: .5rem; }.empty-row strong { color: #505a5f; margin-bottom: .25rem; }
 .form-heading { align-items: center; background: #fcfbfa; border-bottom: 1px solid #f0ece8; display: flex; gap: .65rem; padding: 1rem; }.heading-icon { align-items: center; background: #fff0ee; border-radius: 8px; color: var(--admin-red); display: flex; flex: 0 0 34px; height: 34px; justify-content: center; }.form-fields { padding: 1rem; }.form-group { margin-bottom: 1rem; }.form-group label { color: #30383c; display: block; font-size: .77rem; font-weight: 700; margin-bottom: .4rem; }.required { color: var(--admin-red); }.form-control { border: 1px solid #dedfdf; border-radius: 9px; font-size: .82rem; min-height: 42px; padding: .55rem .75rem; }.form-control:focus { border-color: var(--admin-red); box-shadow: 0 0 0 3px rgba(239,59,53,.1); }.field-help,.field-error { display: block; font-size: .69rem; margin-top: .35rem; }.field-help { color: #879095; }.field-error { color: #bd2924; }.money-input { position: relative; }.money-input > span { color: #7a8388; font-weight: 700; left: .75rem; position: absolute; top: 50%; transform: translateY(-50%); }.money-input input { padding-left: 1.7rem; }.default-toggle { align-items: center; border: 1px solid #ece8e4; border-radius: 9px; cursor: pointer; display: flex; justify-content: space-between; padding: .7rem; }.default-toggle strong { color: var(--admin-ink); display: block; font-size: .75rem; }.default-toggle small { color: #879095; display: block; font-size: .67rem; margin-top: .1rem; }.switch { display: inline-flex; margin-left: .4rem; position: relative; }.switch input { height: 1px; opacity: 0; position: absolute; width: 1px; }.switch > span { background: #cdd3d5; border-radius: 100px; display: block; height: 22px; position: relative; transition: background .2s; width: 40px; }.switch > span::after { background: #fff; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,.17); content: ''; height: 16px; left: 3px; position: absolute; top: 3px; transition: transform .2s; width: 16px; }.switch input:checked + span { background: var(--admin-red); }.switch input:checked + span::after { transform: translateX(18px); }.switch input:focus + span { box-shadow: 0 0 0 3px rgba(239,59,53,.18); }.commission-note { background: #f8f9fa; border-radius: 8px; color: #758085; font-size: .69rem; margin-top: 1rem; padding: .65rem; }.commission-note i { color: var(--admin-red); margin-right: .25rem; }.form-actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }.cancel-button,.save-button,.done-button { border-radius: 8px; font-size: .76rem; font-weight: 700; min-height: 39px; padding: .55rem .85rem; }.cancel-button,.done-button { background: #fff; border: 1px solid #e5e0dc; color: #555f63; }.save-button { background: var(--admin-red); border: 1px solid var(--admin-red); color: #fff; }.save-button:hover { background: var(--admin-red-dark); }.save-button:disabled { opacity: .65; }.save-button i { margin-right: .25rem; }.modal-footer { background: #fcfbfa; border-top: 1px solid #f0ece8; padding: .85rem 1.4rem; }
 .choices-table { min-width: 610px; }
+.default-toggle-disabled { cursor: default; }
+.default-toggle-disabled .switch { opacity: .6; }
 .commission-cell { color: var(--admin-ink) !important; font-weight: 700; white-space: nowrap; }
 .commission-note { align-items: center; display: flex; gap: .7rem; justify-content: space-between; margin: 0 0 1rem; padding: .8rem; }
 .commission-note > span { color: #505a5f; font-weight: 700; }

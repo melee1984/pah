@@ -317,7 +317,7 @@ class QrOrderingTest extends TestCase
             ->assertJsonPath('menu.0.promo_price', '90.00');
     }
 
-    public function test_qr_menu_exposes_defaults_and_hides_unavailable_choices(): void
+    public function test_qr_menu_suppresses_defaults_and_hides_unavailable_choices(): void
     {
         $variantId = DB::table('product_item_header')->insertGetId([
             'product_id' => $this->productId,
@@ -333,7 +333,7 @@ class QrOrderingTest extends TestCase
         $this->getJson($this->baseUrl().'/menu')
             ->assertOk()
             ->assertJsonCount(2, 'menu.0.variants.0.options')
-            ->assertJsonPath('menu.0.variants.0.options.0.is_default', true)
+            ->assertJsonPath('menu.0.variants.0.options.0.is_default', false)
             ->assertJsonPath('menu.0.variants.0.options.1.is_default', false);
     }
 

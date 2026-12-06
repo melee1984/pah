@@ -45,7 +45,7 @@ class StaffPosTest extends TestCase
         ];
     }
 
-    public function test_variant_choice_availability_and_default_are_saved_separately(): void
+    public function test_variant_choice_availability_can_be_saved_while_default_selection_is_disabled(): void
     {
         DB::table('product_item_header')->where('id', 1)->update(['is_multiple' => false]);
         $url = '/api/merchant/product/variant/1/detail/submit';
@@ -56,12 +56,11 @@ class StaffPosTest extends TestCase
 
         $this->putJson($url, ['id' => 1, 'title' => 'Extra rice', 'price' => 25, 'is_default' => true])
             ->assertOk();
-        $this->assertDatabaseHas('product_item_details', ['id' => 1, 'active' => true, 'is_default' => true]);
+        $this->assertDatabaseHas('product_item_details', ['id' => 1, 'active' => true, 'is_default' => false]);
 
         $this->postJson($url, ['title' => 'Large', 'price' => 15, 'is_default' => true])
             ->assertOk();
-        $this->assertDatabaseHas('product_item_details', ['id' => 1, 'active' => true, 'is_default' => false]);
-        $this->assertDatabaseHas('product_item_details', ['title' => 'Large', 'active' => true, 'is_default' => true]);
+        $this->assertDatabaseHas('product_item_details', ['title' => 'Large', 'active' => true, 'is_default' => false]);
 
         $largeId = DB::table('product_item_details')->where('title', 'Large')->value('id');
         $this->putJson($url, ['id' => $largeId, 'title' => 'Large', 'price' => 15, 'active' => false])
