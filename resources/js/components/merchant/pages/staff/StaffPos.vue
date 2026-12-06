@@ -122,7 +122,19 @@ export default {
     customizerKeydown(event) { if (event.key === 'Escape') { event.preventDefault(); this.cancelCustomize(); return; } if (event.key !== 'Tab') return; const controls = Array.from(this.$refs.customizer.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')).filter(el => el.getClientRects().length); const first = controls[0], last = controls[controls.length - 1]; if (event.shiftKey && (document.activeElement === first || document.activeElement === this.$refs.customizerTitle)) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } },
     focusCustomizer() { this.$nextTick(() => this.$refs.customizerTitle?.focus({preventScroll: true})); },
     cancelCustomize() { this.draft = null; this.customError = ''; this.$nextTick(() => this.returnFocus?.focus()); },
-    customize(product, event) { if (this.busy || this.submitted || this.reviewing || !this.type) return; this.returnFocus = event?.currentTarget; this.editingIndex = null; this.customError = ''; const options = {}; product.variants.forEach(g => { options[g.id] = g.multiple ? [] : ''; }); this.draft = {product, qty: 1, options, instruction: '', key: requestId()}; this.focusCustomizer(); },
+    customize(product, event) {
+      if (this.busy || this.submitted || this.reviewing || !this.type) return;
+      this.returnFocus = event?.currentTarget;
+      this.editingIndex = null;
+      this.customError = '';
+      const options = {};
+      for (const group of product.variants) {
+        const defaultIds = group.options.filter(option => option.is_default).map(option => option.id);
+        options[group.id] = group.multiple ? defaultIds : (defaultIds[0] ?? '');
+      }
+      this.draft = {product, qty: 1, options, instruction: '', key: requestId()};
+      this.focusCustomizer();
+    },
     editItem(index) { this.returnFocus = document.activeElement; this.editingIndex = index; this.customError = ''; const line = this.lines[index]; this.draft = {...line, options: JSON.parse(JSON.stringify(line.options))}; this.focusCustomizer(); },
     optionSelected(group, id) { const selection = this.draft.options[group.id]; return Array.isArray(selection) ? selection.includes(id) : selection === id; },
     chosenOptions(line) { return line.product.variants.flatMap(g => g.options.filter(o => Array.isArray(line.options[g.id]) ? line.options[g.id].includes(o.id) : line.options[g.id] === o.id)); },

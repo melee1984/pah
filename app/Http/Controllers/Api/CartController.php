@@ -282,8 +282,8 @@ class CartController extends Controller
                 if ($item->variants) {
                     // I will be validating this later on to make sure all passed data is not empty ?? 
                     // Getting the variant information selected 
-                    foreach ($item->variants as $variantItem) {
-                        foreach ($variantItem->product_details as $variant) {
+                    foreach ($item->variants->where('active', true) as $variantItem) {
+                        foreach ($variantItem->product_details->where('active', true) as $variant) {
 
                             if ($variantItem->is_multiple) {
                                 if ($request->has('variant_' . $variantItem->id . $variant->id)) {

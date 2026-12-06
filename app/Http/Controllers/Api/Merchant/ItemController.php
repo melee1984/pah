@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Merchant;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 use App\Products;
 use App\ProductItemHeader;
@@ -369,29 +370,39 @@ class ItemController extends Controller
 
 	}
 
-	public function updateVariantStatus(ProductItemHeader $productItemHeader, Request $request) {
-		// dd($productItemHeader);
-		// 
-		if ($request->input('option') == 1) {
-			$productItemHeader->active = $productItemHeader->active?0:1;
-		}
-		elseif ($request->input('option') == 2) {
-			$productItemHeader->is_required = $productItemHeader->is_required?0:1;
-			$productItemHeader->is_multiple = 0;
-		}
-		elseif ($request->input('option') == 3) {
-			$productItemHeader->is_required = 0;
-			$productItemHeader->is_multiple = $productItemHeader->is_multiple?0:1;
-		}
+    public function updateVariantStatus(ProductItemHeader $productItemHeader, Request $request)
+    {
+        abort_unless($productItemHeader->product()->where('user_id', $request->user()->id)->exists(), 404);
 
-		$status = $productItemHeader->save();
+        DB::transaction(function () use ($productItemHeader, $request) {
+            $header = ProductItemHeader::query()->lockForUpdate()->findOrFail($productItemHeader->id);
+            $wasMultiple = (bool) $header->is_multiple;
 
-		$data['message'] = "Successfully updated field";
-		$data['status'] = 1;
+            switch ((int) $request->input('option')) {
+                case 1:
+                    $header->active = ! $header->active;
+                    break;
+                case 2:
+                    $header->is_required = ! $header->is_required;
+                    $header->is_multiple = false;
+                    break;
+                case 3:
+                    $header->is_required = false;
+                    $header->is_multiple = ! $wasMultiple;
+                    break;
+            }
+            $header->save();
 
-		return response()->json($data, 200);
+            if ($wasMultiple && ! $header->is_multiple) {
+                $default = $header->product_details()->where('is_default', true)->where('active', true)->first();
+                if ($default) {
+                    $header->product_details()->reorder()->whereKeyNot($default->id)
+                        ->where('is_default', true)->update(['is_default' => false]);
+                }
+            }
+        });
 
-
-	}	
+        return response()->json(['status' => 1, 'message' => 'Successfully updated field']);
+    }
 
 }

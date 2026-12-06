@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 class ProductItemDetails extends Model
 {
     protected $table = 'product_item_details';
-	protected $fillable = array('product_header_id', 'title', 'price', 'price_comm', 'markdown_price', 'active');
+	protected $fillable = array('product_header_id', 'title', 'price', 'price_comm', 'markdown_price', 'active', 'is_default');
+	protected $casts = ['is_default' => 'boolean'];
 	public $timestamps = true;
 
     public function productheader()

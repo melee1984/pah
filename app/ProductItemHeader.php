@@ -13,12 +13,12 @@ class ProductItemHeader extends Model
 
 	public function product()
     {
-        return $this->hasOne('App\products', 'id', 'product_id');
+        return $this->belongsTo(Products::class, 'product_id');
     }
 
     public function product_details()
     {
-        return $this->hasMany('App\ProductItemDetails', 'product_header_id', 'id');
+        return $this->hasMany('App\ProductItemDetails', 'product_header_id', 'id')->orderBy('id');
     }
 
     public static function imgCheck($obj, $size = 1) 

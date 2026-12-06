@@ -110,6 +110,7 @@ trait DiningFixtures
             $table->decimal('price_comm', 8, 2)->default(0);
             $table->decimal('markdown_price', 8, 2)->nullable();
             $table->boolean('active')->default(true);
+            $table->boolean('is_default')->default(false);
             $table->timestamps();
         });
 

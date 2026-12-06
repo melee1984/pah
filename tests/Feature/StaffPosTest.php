@@ -45,6 +45,30 @@ class StaffPosTest extends TestCase
         ];
     }
 
+    public function test_variant_choice_availability_and_default_are_saved_separately(): void
+    {
+        DB::table('product_item_header')->where('id', 1)->update(['is_multiple' => false]);
+        $url = '/api/merchant/product/variant/1/detail/submit';
+        $this->actingAs($this->accounts['owner'])
+            ->postJson($url, ['title' => 'Regular', 'price' => 0])
+            ->assertOk();
+        $this->assertDatabaseHas('product_item_details', ['title' => 'Regular', 'active' => true, 'is_default' => false]);
+
+        $this->putJson($url, ['id' => 1, 'title' => 'Extra rice', 'price' => 25, 'is_default' => true])
+            ->assertOk();
+        $this->assertDatabaseHas('product_item_details', ['id' => 1, 'active' => true, 'is_default' => true]);
+
+        $this->postJson($url, ['title' => 'Large', 'price' => 15, 'is_default' => true])
+            ->assertOk();
+        $this->assertDatabaseHas('product_item_details', ['id' => 1, 'active' => true, 'is_default' => false]);
+        $this->assertDatabaseHas('product_item_details', ['title' => 'Large', 'active' => true, 'is_default' => true]);
+
+        $largeId = DB::table('product_item_details')->where('title', 'Large')->value('id');
+        $this->putJson($url, ['id' => $largeId, 'title' => 'Large', 'price' => 15, 'active' => false])
+            ->assertOk();
+        $this->assertDatabaseHas('product_item_details', ['id' => $largeId, 'active' => false, 'is_default' => false]);
+    }
+
     private function legacyChannelOrder(string $type): Orders
     {
         $cart = Cart::create(['partner_id' => 1, 'session_id' => (string) Str::uuid(), 'partner_location_address_id' => 1,

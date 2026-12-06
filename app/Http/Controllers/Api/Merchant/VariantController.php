@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Merchant;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 use App\ProductItemHeader;
 use App\ProductItemDetails;
@@ -59,58 +60,52 @@ class VariantController extends Controller
 		return response()->json($data, 200);
     }
 
-    public function storeDetails(Request $request, ProductItemHeader $productItemHeader) {
-
-    	$validatedData = $request->validate([
-			'title' => 'required|max:75',
-			'price' => 'required',
-	    ]);
-
-		$status = ProductItemDetails::create([
-			'product_header_id'	=> $productItemHeader->id,
-	    	'title' => $request->input('title'),
-	    	'active' => $request->input('active'),
-	    	'markdown_price'	=> $request->input('markdown_price'),
-	    	'price_comm'	=> $request->input('price') * .15,
-	    	'price'	=> $request->input('price'),
-	    ]);
-	   	
-	   	if ($status) {
-			$data['message'] = "Successfully added new record";
-			$data['status'] = 1;
-		}
-		else {
-			$data['message'] = "We've encounter some issue during process. Please refresh your page and try again. Thank you.";
-			$data['status'] = 0;	
-		}
-		
-		return response()->json($data, 200);
+    public function storeDetails(Request $request, ProductItemHeader $productItemHeader)
+    {
+        return $this->saveChoice($request, $productItemHeader);
     }
 
-    public function updateDetails(Request $request, ProductItemHeader $productItemHeader) {
+    public function updateDetails(Request $request, ProductItemHeader $productItemHeader)
+    {
+        $request->validate(['id' => 'required|integer']);
 
-    	$validatedData = $request->validate([
-			'title' => 'required|max:75',
-			'price' => 'required',
-	    ]);
+        return $this->saveChoice($request, $productItemHeader, (int) $request->input('id'));
+    }
 
-		$productItemDetails = ProductItemDetails::find($request->input('id'));
-		$productItemDetails->title = $request->input('title');
-		$productItemDetails->price = $request->input('price');
-		$productItemDetails->price_comm = $request->input('price') * .15;
-		$productItemDetails->active = $request->input('active');
-		$status = $productItemDetails->save();
-	   	
-	   	if ($status) {
-			$data['message'] = "Successfully added new record";
-			$data['status'] = 1;
-		}
-		else {
-			$data['message'] = "We've encounter some issue during process. Please refresh your page and try again. Thank you.";
-			$data['status'] = 0;	
-		}
-		
-		return response()->json($data, 200);
+    private function saveChoice(Request $request, ProductItemHeader $header, ?int $choiceId = null)
+    {
+        abort_unless($header->product()->where('user_id', $request->user()->id)->exists(), 404);
+
+        $data = $request->validate([
+            'title' => 'required|string|max:75',
+            'price' => 'required|numeric|min:0',
+            'active' => 'sometimes|boolean',
+            'is_default' => 'sometimes|boolean',
+        ]);
+
+        DB::transaction(function () use ($request, $header, $choiceId, $data) {
+            $header = ProductItemHeader::query()->lockForUpdate()->findOrFail($header->id);
+            $choice = $choiceId === null
+                ? $header->product_details()->make(['markdown_price' => $request->input('markdown_price')])
+                : $header->product_details()->findOrFail($choiceId);
+            $active = (bool) ($data['active'] ?? $choice->active ?? true);
+            $isDefault = $active && (bool) ($data['is_default'] ?? $choice->is_default);
+
+            $choice->fill([
+                'title' => $data['title'],
+                'price' => $data['price'],
+                'price_comm' => $data['price'] * .15,
+                'active' => $active,
+                'is_default' => $isDefault,
+            ])->save();
+
+            if ($isDefault && ! $header->is_multiple) {
+                $header->product_details()->reorder()->whereKeyNot($choice->id)
+                    ->where('is_default', true)->update(['is_default' => false]);
+            }
+        });
+
+        return response()->json(['status' => 1, 'message' => 'Choice saved successfully.']);
     }
 
     public function getVariantDetails(ProductItemHeader $productItemHeader) {

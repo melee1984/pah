@@ -154,7 +154,7 @@ export default {
   computed: {},
   methods: {
     selectedVariance: function (product) {
-      if (product.variants.length > 0) {
+      if (product.variants.some(variant => Number(variant.active) === 1)) {
         this.$refs.variantModal.reloadVariantProductInfo(product);
         this.selectedProduct = product;
 

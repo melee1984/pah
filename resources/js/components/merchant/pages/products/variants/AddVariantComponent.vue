@@ -8,15 +8,16 @@
             <div class="panel-heading"><h4>Choices <span class="count-badge">{{ details.length }}</span></h4><p>Select a choice to edit its name or price.</p></div>
             <div class="choices-table-wrap">
               <table class="choices-table">
-                <thead><tr><th>Choice</th><th>Extra price</th><th>Pahatud commission (15%)</th><th>Default</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th>Choice</th><th>Extra price</th><th>Pahatud commission (15%)</th><th>Availability</th><th>Default</th><th><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody>
-                  <tr v-if="isLoading"><td colspan="5" class="empty-row">Loading choices…</td></tr>
-                  <tr v-else-if="!details.length"><td colspan="5" class="empty-row"><i class="fas fa-list-ul" aria-hidden="true"></i><strong>No choices yet</strong><span>Add the first option using the form.</span></td></tr>
+                  <tr v-if="isLoading"><td colspan="6" class="empty-row">Loading choices…</td></tr>
+                  <tr v-else-if="!details.length"><td colspan="6" class="empty-row"><i class="fas fa-list-ul" aria-hidden="true"></i><strong>No choices yet</strong><span>Add the first option using the form.</span></td></tr>
                   <tr v-for="detail in details" :key="detail.id">
                     <td class="choice-name">{{ detail.title }}</td>
                     <td>{{ formatPrice(detail.price) }}</td>
                     <td class="commission-cell">{{ formatPrice(detail.price_comm == null ? Number(detail.price) * commissionRate : detail.price_comm) }}</td>
-                    <td><span v-if="isSelectedByDefault(detail)" class="default-pill">Selected</span><span v-else class="muted-dash">—</span></td>
+                    <td>{{ Number(detail.active) === 1 ? 'Available' : 'Unavailable' }}</td>
+                    <td><span v-if="detail.is_default && Number(detail.active) === 1" class="default-pill">Selected</span><span v-else class="muted-dash">—</span></td>
                     <td class="row-actions"><button type="button" :aria-label="'Edit ' + detail.title" @click="editVariantDetails(detail)"><i class="fas fa-pen" aria-hidden="true"></i></button><button type="button" class="delete-icon" :aria-label="'Delete ' + detail.title" @click="deleteVariantDetails(detail)"><i class="fas fa-trash" aria-hidden="true"></i></button></td>
                   </tr>
                 </tbody>
@@ -29,7 +30,14 @@
               <div class="form-group"><label for="choice-title">Choice name <span class="required">*</span></label><input id="choice-title" v-model.trim="field.title" type="text" maxlength="75" class="form-control" :class="{ 'is-invalid': errors.title }" :aria-invalid="!!errors.title" placeholder="e.g. Large, Extra cheese"><small v-if="errors.title" class="field-error">{{ errors.title }}</small></div>
               <div class="form-group"><label for="choice-price">Additional price <span class="required">*</span></label><div class="money-input"><span>₱</span><input id="choice-price" v-model="field.price" type="number" min="0" step="0.01" class="form-control" :class="{ 'is-invalid': errors.price }" :aria-invalid="!!errors.price" placeholder="0.00"></div><small v-if="errors.price" class="field-error">{{ errors.price }}</small><small v-else class="field-help">Enter 0 for no extra charge.</small></div>
               <div class="commission-note" aria-live="polite"><span><i class="fas fa-info-circle" aria-hidden="true"></i> Pahatud commission <small>15% of the additional price</small></span><strong>{{ formatPrice(commissionAmount) }}</strong></div>
-              <label class="default-toggle" for="choice-default"><span><strong>Selected by default</strong><small>Preselect this choice for customers.</small></span><span class="switch"><input id="choice-default" v-model="field.active" type="checkbox"><span></span></span></label>
+              <label class="default-toggle mb-2" for="choice-active">
+                <span><strong>Available</strong><small>Show this choice to customers.</small></span>
+                <span class="switch"><input id="choice-active" v-model="field.active" type="checkbox" @change="updateAvailability"><span></span></span>
+              </label>
+              <label class="default-toggle" for="choice-default">
+                <span><strong>Selected by default</strong><small>{{ field.active ? 'Preselect this choice for customers.' : 'Make this choice available first.' }}</small></span>
+                <span class="switch"><input id="choice-default" v-model="field.is_default" type="checkbox" :disabled="!field.active"><span></span></span>
+              </label>
               <div class="form-actions"><button v-if="isEditing" type="button" class="cancel-button" @click="clearForm">Cancel edit</button><button type="submit" class="save-button" :disabled="isSubmit"><i :class="isSubmit ? 'fas fa-spinner fa-spin' : (isEditing ? 'fas fa-check' : 'fas fa-plus')" aria-hidden="true"></i> {{ isSubmit ? 'Saving…' : (isEditing ? 'Save choice' : 'Add choice') }}</button></div>
             </div>
           </form>
@@ -43,10 +51,12 @@
 <script>
 import { Modal } from 'bootstrap';
 
+const newChoice = () => ({ title: '', price: '', active: true, is_default: false });
+
 export default {
   props: { product_header_id: { type: [Number, String], default: '' } },
   data() {
-    return { field: { title: '', price: '', active: false }, details: [], errors: {}, isSubmit: false, isLoading: false, modalInstance: null, activeHeaderId: '', editingId: null };
+    return { field: newChoice(), details: [], errors: {}, isSubmit: false, isLoading: false, modalInstance: null, activeHeaderId: '', editingId: null };
   },
   computed: {
     isEditing() { return this.editingId !== null; },
@@ -63,7 +73,9 @@ export default {
   },
   methods: {
     formatPrice(value) { return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value) || 0); },
-    isSelectedByDefault(detail) { return detail.active === true || Number(detail.active) === 1; },
+    updateAvailability() {
+      if (!this.field.active) this.field.is_default = false;
+    },
     openModalView() { this.clearForm(); this.modalInstance.show(); },
     closeModalView() { this.modalInstance.hide(); },
     reloadVariantDetails(headerId) {
@@ -104,7 +116,12 @@ export default {
     },
     editVariantDetails(detail) {
       this.editingId = detail.id;
-      this.field = { title: detail.title, price: detail.price, active: this.isSelectedByDefault(detail) };
+      this.field = {
+        title: detail.title,
+        price: detail.price,
+        active: Number(detail.active) === 1,
+        is_default: Number(detail.active) === 1 && Boolean(detail.is_default),
+      };
       this.errors = {};
       this.$nextTick(() => this.$el.querySelector('#choice-title')?.focus());
     },
@@ -118,7 +135,7 @@ export default {
         } else toastr.info(response.data.message);
       }).catch(() => { toastr.error('Could not delete this choice. Please try again.'); });
     },
-    clearForm() { this.field = { title: '', price: '', active: false }; this.editingId = null; this.errors = {}; },
+    clearForm() { this.field = newChoice(); this.editingId = null; this.errors = {}; },
   },
 };
 </script>

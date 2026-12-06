@@ -20,7 +20,12 @@ class StaffPos
     public function menu(Partners $merchant, int $branchId)
     {
         return Products::where('user_id', $merchant->user_id)->availableAtLocation($branchId)
-            ->with(['category', 'variants.product_details', 'user.merchant'])->orderBy('title')->get();
+            ->with([
+                'category',
+                'user.merchant',
+                'variants' => fn ($query) => $query->where('active', true),
+                'variants.product_details' => fn ($query) => $query->where('active', true),
+            ])->orderBy('title')->get();
     }
 
     public function quote(Partners $merchant, int $branchId, array $input): array

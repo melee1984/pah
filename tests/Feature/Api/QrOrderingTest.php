@@ -123,6 +123,7 @@ class QrOrderingTest extends TestCase
             $table->decimal('price_comm', 8, 2)->default(0);
             $table->decimal('markdown_price', 8, 2)->nullable();
             $table->boolean('active')->default(true);
+            $table->boolean('is_default')->default(false);
             $table->timestamps();
         });
 
@@ -314,6 +315,26 @@ class QrOrderingTest extends TestCase
             ->assertJsonPath('menu.0.price', '90.00')
             ->assertJsonPath('menu.0.original_price', '120.00')
             ->assertJsonPath('menu.0.promo_price', '90.00');
+    }
+
+    public function test_qr_menu_exposes_defaults_and_hides_unavailable_choices(): void
+    {
+        $variantId = DB::table('product_item_header')->insertGetId([
+            'product_id' => $this->productId,
+            'title' => 'Size',
+            'active' => true,
+        ]);
+        DB::table('product_item_details')->insert([
+            ['product_header_id' => $variantId, 'title' => 'Regular', 'price' => 0, 'active' => true, 'is_default' => true],
+            ['product_header_id' => $variantId, 'title' => 'Large', 'price' => 15, 'active' => true, 'is_default' => false],
+            ['product_header_id' => $variantId, 'title' => 'Small', 'price' => 0, 'active' => false, 'is_default' => false],
+        ]);
+
+        $this->getJson($this->baseUrl().'/menu')
+            ->assertOk()
+            ->assertJsonCount(2, 'menu.0.variants.0.options')
+            ->assertJsonPath('menu.0.variants.0.options.0.is_default', true)
+            ->assertJsonPath('menu.0.variants.0.options.1.is_default', false);
     }
 
     public function test_application_only_payment_method_is_hidden_and_rejected_by_qr_ordering(): void

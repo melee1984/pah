@@ -547,6 +547,7 @@ class QrOrderingController extends Controller
                 'options' => $variant->product_details->map(fn ($detail) => [
                     'id' => $detail->id,
                     'title' => $detail->title,
+                    'is_default' => (bool) $detail->is_default,
                     'price' => number_format((float) $detail->getPrice(), 2, '.', ''),
                 ])->values(),
             ])->values(),

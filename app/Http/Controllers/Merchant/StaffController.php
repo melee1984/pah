@@ -146,7 +146,12 @@ class StaffController extends Controller
                 'id' => $product->id, 'name' => $product->title, 'price' => (int) round((float) $product->getPrice(true) * 100),
                 'variants' => $product->variants->map(fn ($header) => [
                     'id' => $header->id, 'name' => $header->title, 'required' => (bool) $header->is_required, 'multiple' => (bool) $header->is_multiple,
-                    'options' => $header->product_details->map(fn ($detail) => ['id' => $detail->id, 'name' => $detail->title, 'price' => (int) round((float) str_replace(',', '', $detail->getPrice()) * 100)]),
+                    'options' => $header->product_details->map(fn ($detail) => [
+                        'id' => $detail->id,
+                        'name' => $detail->title,
+                        'price' => (int) round((float) str_replace(',', '', $detail->getPrice()) * 100),
+                        'is_default' => (bool) $detail->is_default,
+                    ]),
                 ]),
             ]) : [],
             'abilities' => $abilities, 'orders' => $tickets, 'bills' => $bills, 'payments' => $payments,

@@ -36,17 +36,22 @@
           <form id="formVariance">
             <div class="variance">
               <ul>
-                <li v-for="variant in productInfo.variants" class="mb-3">
+                <li v-for="variant in availableVariants" :key="variant.id" class="mb-3">
                   <div class="variant-title">
                     {{ variant.title }}
-                    <span v-if="variant.is_required">Required 1</span>
+                    <span v-if="variant.is_required">Required</span>
                   </div>
-                  <span class="selection-option" v-if="variant.is_required"
+                  <span class="selection-option" v-if="variant.is_required && !variant.is_multiple"
                     >Select 1</span
                   >
+                  <label v-if="!variant.is_required && !variant.is_multiple">
+                    <input v-model="selections[variant.id]" type="radio" :name="'variant_' + variant.id" value="" />
+                    No selection
+                  </label>
                   <div
                     class="row mt-2 mb-2"
                     v-for="variantDetail in variant.product_details"
+                    :key="variantDetail.id"
                   >
                     <!-- Single select -->
                     <div class="col-6 pl-3" v-if="!variant.is_multiple">
@@ -55,8 +60,7 @@
                           type="radio"
                           :name="'variant_' + variant.id"
                           :value="variant.id + '|' + variantDetail.id"
-                          v-if="variant.is_required"
-                          @change="validateFields"
+                          v-model="selections[variant.id]"
                         />
                         <span class="checkmark"></span>
                         {{ variantDetail.title }}
@@ -70,6 +74,7 @@
                           type="checkbox"
                           :name="'variant_' + variant.id + variantDetail.id"
                           :value="variant.id + '|' + variantDetail.id"
+                          v-model="selections[variant.id]"
                         />
                         <span class="checkmark"></span>
                         {{ variantDetail.title }}
@@ -150,10 +155,23 @@ export default {
       title: "",
       type: "",
       product: {},
-      is_enabled: false,
+      selections: {},
       stringAddToCart: "Add Cart",
       modalInstance: null,
     };
+  },
+  computed: {
+    availableVariants() {
+      return (this.product.variants || [])
+        .filter(variant => Number(variant.active) === 1)
+        .map(variant => ({
+          ...variant,
+          product_details: variant.product_details.filter(detail => Number(detail.active) === 1),
+        }));
+    },
+    is_enabled() {
+      return this.availableVariants.every(variant => !variant.is_required || Boolean(this.selections[variant.id]?.length));
+    },
   },
   mounted() {
     const modalEl = document.getElementById("varianceModal");
@@ -164,11 +182,15 @@ export default {
   },
   methods: {
     reloadVariantProductInfo: function (product) {
-      this.clear();
-      // diri nako display ang number of required fields iloop tapos dapat ma enabled na ang button if ever.
       this.product = product;
-      // pag reload should revalidate if the button is active
-      this.validateFields();
+      const selections = {};
+      for (const variant of this.availableVariants) {
+        const defaults = variant.product_details
+          .filter(detail => detail.is_default)
+          .map(detail => variant.id + '|' + detail.id);
+        selections[variant.id] = variant.is_multiple ? defaults : (defaults[0] ?? '');
+      }
+      this.selections = selections;
     },
     addCart: function (product) {
       if (!this.addingthisformerchant) {
@@ -192,7 +214,7 @@ export default {
       let formData = new FormData();
       $("#formVariance input").each(function (index) {
         var input = $(this);
-        if (this.checked) {
+        if (this.checked && this.value !== "") {
           formData.append(input.attr("name"), input.val());
         }
       });
@@ -224,7 +246,7 @@ export default {
       let formData = new FormData();
       $("#formVariance input").each(function (index) {
         var input = $(this);
-        if (this.checked) {
+        if (this.checked && this.value !== "") {
           formData.append(input.attr("name"), input.val());
         }
       });
@@ -250,34 +272,6 @@ export default {
         });
     },
 
-    clear: function () {
-      $("#formVariance input").each(function (index) {
-        var input = $(this);
-        if (this.checked) {
-          $(this).prop("checked", false);
-        }
-      });
-    },
-    validateFields: function () {
-      var productVariants = this.product.variants;
-      var enabledNow = true;
-      for (var key in productVariants) {
-        // console.log(productVariants[key]);
-        var is_required = productVariants[key]["is_required"];
-        var variant_id = productVariants[key]["id"];
-        // Check if the Item need to validate to enable the add cart button
-        if (is_required) {
-          for (var key in productVariants[key]["product_details"]) {
-            if (!$("input[name=variant_" + variant_id + "]:checked").is(":checked")) {
-              enabledNow = false;
-              break;
-            }
-          }
-          if (!enabledNow) break;
-        }
-      }
-      enabledNow == true ? (this.is_enabled = true) : (this.is_enabled = false);
-    },
     openModal() {
       if (!this.modalInstance) {
         const modalEl = document.getElementById("varianceModal");
