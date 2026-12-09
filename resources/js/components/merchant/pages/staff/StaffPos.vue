@@ -8,7 +8,7 @@
       <nav class="pos-categories" aria-label="Product categories"><button type="button" :class="{active: category === 'all'}" :aria-pressed="category === 'all'" @click="category = 'all'">All items <span>{{ data.menu.length }}</span></button><button v-for="c in categories" :key="c.id" type="button" :class="{active: category === c.id}" :aria-pressed="category === c.id" @click="category = c.id">{{ c.name }} <span>{{ c.count }}</span></button></nav>
       <div class="pos-results"><strong>{{ categoryName }}</strong><span>{{ products.length }} {{ products.length === 1 ? 'item' : 'items' }}</span></div>
       <div v-if="products.length" class="pos-product-grid">
-        <button v-for="product in products" :key="product.id" type="button" class="pos-product-card" :aria-label="'Customize ' + product.name + ', ' + money(product.price)" :disabled="busy || !!submitted || reviewing || !type" @click="customize(product, $event)">
+        <button v-for="product in products" :key="product.id" type="button" class="pos-product-card" :aria-label="(product.variants.length ? 'Customize ' : 'Add ') + product.name + ', ' + money(product.price)" :disabled="busy || !!submitted || reviewing || !type" @click="customize(product, $event)">
           <div class="pos-product-photo"><img v-if="product.image && !failedImages[product.id]" :src="product.image" alt="" loading="lazy" @error="$set(failedImages, product.id, true)"><div v-else class="pos-photo-placeholder"><pos-icon name="chef" /><span>Fresh from the menu</span></div><span class="pos-product-add" aria-hidden="true">+</span></div>
           <div class="pos-product-copy"><small>{{ product.category }}</small><h2>{{ product.name }}</h2><div><strong>{{ money(product.price) }}</strong><span v-if="product.variants.length">Customize <span aria-hidden="true">↗</span></span></div></div>
         </button>
@@ -127,6 +127,11 @@ export default {
       this.returnFocus = event?.currentTarget;
       this.editingIndex = null;
       this.customError = '';
+      if (!product.variants.length) {
+        this.lines.push({product, qty: 1, options: {}, instruction: '', key: requestId()});
+        this.error = '';
+        return;
+      }
       const options = {};
       for (const group of product.variants) {
         options[group.id] = group.multiple ? [] : '';
