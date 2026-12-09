@@ -7,19 +7,6 @@
   $staffView = $bootstrap['view'] ?? request('view');
   $staffBranch = request('branch_id') ? ['branch_id' => request('branch_id')] : [];
   $canOrders = ! $staff || Auth::user()->hasPermissionTo('branch.orders.view', 'web');
-  $catalogOpen = request()->routeIs(
-      'merchant.dashboard.product*',
-      'merchant.dashboard.category',
-      'merchant.dashboard.promotions.*',
-      'merchant.dashboard.coupons.*'
-  );
-  $storeOpen = request()->routeIs(
-      'merchant.dashboard.settings',
-      'merchant.dashboard.location',
-      'merchant.dashboard.tables',
-      'merchant.dashboard.users.*',
-      'merchant.application.*'
-  );
   $diningOpen = request()->routeIs('merchant.staff.*');
 @endphp
 
@@ -47,7 +34,6 @@
       <a href="{{ route('merchant.dashboard.orders') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.orders') || request()->routeIs('merchant.orders.*') || request()->routeIs('merchant.dashboard.previous-order') ? 'active' : '' }}"><i class="nav-icon fas fa-shopping-bag"></i><p>Orders</p></a>
     </li>
 
-    <li class="nav-header merchant-nav-section">Manage</li>
     @if ($staffMerchant?->qr_ordering_enabled && $canOrders)
     <li class="nav-item has-treeview {{ $diningOpen ? 'menu-open' : '' }}">
       <a href="#" class="nav-link merchant-group-link {{ $diningOpen ? 'active' : '' }}"><i class="nav-icon fas fa-concierge-bell"></i><p><span>Dining service</span><i class="merchant-group-chevron fas fa-chevron-down" aria-hidden="true"></i></p></a>
@@ -60,33 +46,33 @@
     </li>
     @endif
 
-    <li class="nav-item has-treeview {{ $catalogOpen ? 'menu-open' : '' }}">
-      <a href="#" class="nav-link merchant-group-link {{ $catalogOpen ? 'active' : '' }}"><i class="nav-icon fas fa-box-open"></i><p><span>Catalog &amp; marketing</span><i class="merchant-group-chevron fas fa-chevron-down" aria-hidden="true"></i></p></a>
-      <ul class="nav nav-treeview">
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.product') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.product*') ? 'active' : '' }}"><i class="nav-icon fas fa-utensils"></i><p>Products</p></a></li>
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.category') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.category') ? 'active' : '' }}"><i class="nav-icon fas fa-layer-group"></i><p>Categories</p></a></li>
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.promotions.index') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.promotions.*') || request()->routeIs('merchant.dashboard.coupons.*') ? 'active' : '' }}"><i class="nav-icon fas fa-bullhorn"></i><p>Promotions</p></a></li>
-      </ul>
-    </li>
+    <li class="nav-header merchant-nav-section">Catalog &amp; promotions</li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.product') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.product*') ? 'active' : '' }}"><i class="nav-icon fas fa-box-open"></i><p>Products</p></a></li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.category') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.category') ? 'active' : '' }}"><i class="nav-icon fas fa-layer-group"></i><p>Categories</p></a></li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.promotions.index') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.promotions.*') || request()->routeIs('merchant.dashboard.coupons.*') ? 'active' : '' }}"><i class="nav-icon fas fa-bullhorn"></i><p>Promotions</p></a></li>
 
-    <li class="nav-item has-treeview {{ $storeOpen ? 'menu-open' : '' }}">
-      <a href="#" class="nav-link merchant-group-link {{ $storeOpen ? 'active' : '' }}"><i class="nav-icon fas fa-store-alt"></i><p><span>Store &amp; team</span><i class="merchant-group-chevron fas fa-chevron-down" aria-hidden="true"></i></p></a>
-      <ul class="nav nav-treeview">
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.settings') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.settings') ? 'active' : '' }}"><i class="nav-icon fas fa-cog"></i><p>Store settings</p></a></li>
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.location') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.location') ? 'active' : '' }}"><i class="nav-icon fas fa-map-marker-alt"></i><p>Branches</p></a></li>
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.tables') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.tables') ? 'active' : '' }}"><i class="nav-icon fas fa-chair"></i><p>Dining tables</p></a></li>
-        @if ((int) Auth::user()->merchant?->user_id === (int) Auth::id())
-        <li class="nav-item"><a href="{{ route('merchant.dashboard.users.index') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.users.*') ? 'active' : '' }}"><i class="nav-icon fas fa-users-cog"></i><p>Merchant staff</p></a></li>
-        @endif
-        @if (Auth::user()->merchant?->requiresEnrollmentReview())
-        <li class="nav-item"><a href="{{ route('merchant.application.show') }}" class="nav-link {{ request()->routeIs('merchant.application.*') ? 'active' : '' }}"><i class="nav-icon fas fa-file-alt"></i><p>Application documents</p></a></li>
-        @endif
-      </ul>
-    </li>
+    <li class="nav-header merchant-nav-section">Store &amp; team</li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.settings') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.settings') ? 'active' : '' }}"><i class="nav-icon fas fa-cog"></i><p>Store settings</p></a></li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.location') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.location') ? 'active' : '' }}"><i class="nav-icon fas fa-map-marker-alt"></i><p>Branches</p></a></li>
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.tables') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.tables') ? 'active' : '' }}"><i class="nav-icon fas fa-chair"></i><p>Dining tables</p></a></li>
+    @if ((int) Auth::user()->merchant?->user_id === (int) Auth::id())
+    <li class="nav-item"><a href="{{ route('merchant.dashboard.users.index') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.users.*') ? 'active' : '' }}"><i class="nav-icon fas fa-users-cog"></i><p>Merchant staff</p></a></li>
+    @endif
+    @if (Auth::user()->merchant?->requiresEnrollmentReview())
+    <li class="nav-item"><a href="{{ route('merchant.application.show') }}" class="nav-link {{ request()->routeIs('merchant.application.*') ? 'active' : '' }}"><i class="nav-icon fas fa-file-alt"></i><p>Application documents</p></a></li>
+    @endif
 
+    <li class="nav-header merchant-nav-section">Reports</li>
     <li class="nav-item">
       <a href="{{ route('merchant.dashboard.report.salestoday') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.report.salestoday') || request()->routeIs('merchant.dashboard.report.report') ? 'active' : '' }}"><i class="nav-icon fas fa-chart-line"></i><p>Sales report</p></a>
     </li>
+    @if ((int) $staffMerchant?->user_id === (int) Auth::id())
+    <li class="nav-item">
+      <a href="{{ route('merchant.dashboard.report.soa') }}" class="nav-link {{ request()->routeIs('merchant.dashboard.report.soa', 'merchant.dashboard.report.soa.show', 'profile.report.soa') ? 'active' : '' }}">
+        <i class="nav-icon fas fa-file-invoice-dollar"></i><p>Statements of account</p>
+      </a>
+    </li>
+    @endif
   @endif
 </ul>
 

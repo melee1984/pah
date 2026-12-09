@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\MerchantBranchUser;
+use App\StatementAccount;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -179,6 +180,27 @@ class MerchantBranchUserManagementTest extends TestCase
             ->assertSee('name="role"', false)->assertSee('Kitchen')->assertSee('Cashier');
     }
 
+    public function test_owner_can_open_published_statements_from_the_merchant_sidebar(): void
+    {
+        $this->withoutVite();
+        $statement = StatementAccount::create([
+            'reference' => 'OWNER-STATEMENT',
+            'partner_id' => 50,
+            'status' => StatementAccount::STATUS_PUBLISHED,
+            'issued_at' => now(),
+        ]);
+
+        $this->actingAs($this->owner)->get('/merchant/users')
+            ->assertOk()
+            ->assertSee('href="'.route('merchant.dashboard.report.soa').'"', false)
+            ->assertSee('Statements of account');
+        $this->get('/merchant/soa')->assertOk()->assertSee($statement->reference);
+        $this->get(route('merchant.dashboard.report.soa.show', $statement))
+            ->assertOk()
+            ->assertSee($statement->reference);
+        $this->get('/profile/soa')->assertOk()->assertSee($statement->reference);
+    }
+
     public function test_role_is_required_and_owner_roles_cannot_be_submitted(): void
     {
         $payload = [
@@ -197,9 +219,10 @@ class MerchantBranchUserManagementTest extends TestCase
         foreach (['kitchen', 'cashier'] as $role) {
             $user = $this->staff($role);
             $this->actingAs($user)->get('/merchant/dashboard')->assertRedirect(route('merchant.staff.index'));
-            foreach (['users', 'settings', 'location', 'products', 'orders', 'tables'] as $page) {
+            foreach (['users', 'settings', 'location', 'products', 'orders', 'tables', 'soa'] as $page) {
                 $this->get('/merchant/'.$page)->assertForbidden();
             }
+            $this->get('/profile/soa')->assertForbidden();
             $this->post('/merchant/users', [])->assertForbidden();
         }
     }

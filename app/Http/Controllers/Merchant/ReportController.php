@@ -31,18 +31,20 @@ class ReportController extends Controller
     */
     public function soa()
     {
+        $merchant = Auth::user()->ownedMerchant()->firstOrFail();
         $statements = StatementAccount::query()
-            ->where('partner_id', Auth::user()->merchant->id)
+            ->where('partner_id', $merchant->id)
             ->whereIn('status', [StatementAccount::STATUS_PUBLISHED, StatementAccount::STATUS_ISSUED_LEGACY])
             ->latest('issued_at')
             ->paginate(20);
 
-		return view('merchant.pages.reports.soa', compact('statements'));
+        return view('merchant.pages.reports.soa', compact('statements'));
     }
 
     public function statement(StatementAccount $statement)
     {
-        abort_unless((int) $statement->partner_id === (int) Auth::user()->merchant->id, 404);
+        $merchant = Auth::user()->ownedMerchant()->firstOrFail();
+        abort_unless((int) $statement->partner_id === (int) $merchant->id, 404);
         abort_unless($statement->isPublished(), 404);
         $statement->load(['partner', 'items']);
 

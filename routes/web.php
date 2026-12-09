@@ -46,7 +46,7 @@ Route::get('/distance', [\App\Http\Controllers\Map\DistanceController::class, 'g
 Route::get('/sign-in/fb/complete', [\App\Http\Controllers\Api\User\AccessController::class, 'registerFB'])->name('user.registerFB');
 
 Route::post('/search', [RestaurantPageController::class, 'search'])->name('search');
-Route::get('/restaurants/{search_string}', [RestaurantPageController::class, 'searchTag'])->name('search.tag');
+// Route::get('/restaurants/{search_string}', [RestaurantPageController::class, 'searchTag'])->name('search.tag');
 
 Route::get('/home', [PageController::class, 'index'])->name('/');
 Route::get('/app', [PageController::class, 'apps'])->name('apps.index');
@@ -68,7 +68,7 @@ Route::get('/blog/{blogPost:slug}', [\App\Http\Controllers\BlogController::class
 
 // Frontend Restaurant
 Route::get('/restaurant/{partner:slug}', [RestaurantPageController::class, 'view'])->name('restaurant.view');
-Route::get('/restaurants', [RestaurantPageController::class, 'show'])->name('restaurant.show');
+// Route::get('/restaurants', [RestaurantPageController::class, 'show'])->name('restaurant.show');
 
 // Flowerstore
 Route::get('/flowerstore/{partner:slug}', [RestaurantPageController::class, 'view'])->name('flowerstore.view');
@@ -88,9 +88,6 @@ Route::post('newsletter/submit', [\App\Http\Controllers\NewsletterController::cl
 
 // User Profile
 Route::redirect('/user/profile', '/profile')->middleware('auth')->name('profile.home');
-
-// SOA
-Route::get('profile/soa', [\App\Http\Controllers\Merchant\ReportController::class, 'soa'])->name('profile.report.soa');
 
 // API
 Route::post('login/submit', [AccountController::class, 'login'])
@@ -479,6 +476,7 @@ Route::middleware('merchant')->group(function () {
     Route::get('merchant/report-sales', [\App\Http\Controllers\Merchant\ReportController::class, 'salesReport'])->name('merchant.dashboard.report.report');
     Route::get('merchant/soa', [\App\Http\Controllers\Merchant\ReportController::class, 'soa'])->name('merchant.dashboard.report.soa');
     Route::get('merchant/soa/{statement}', [\App\Http\Controllers\Merchant\ReportController::class, 'statement'])->name('merchant.dashboard.report.soa.show');
+    Route::get('profile/soa', [\App\Http\Controllers\Merchant\ReportController::class, 'soa'])->name('profile.report.soa');
 });
 
 // Support data is always authenticated; admin routes also enforce the existing admin role.
