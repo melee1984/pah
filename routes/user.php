@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\Mobile\RewardController;
 use App\Http\Controllers\Api\Mobile\Rider\OrderController as RiderOrderController;
 use App\Http\Controllers\Api\Mobile\UserController as MobileUserController;
 use App\Http\Controllers\Api\User\AccessController;
+use App\Http\Controllers\Api\User\AccountRecoveryController;
 use App\Http\Controllers\Api\V1\User\CommunicationController as V1UserCommunicationController;
 use App\Http\Controllers\Map\DistanceController;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +54,18 @@ Route::group(['middleware' => 'isRequest'], function () {
         Route::post('account/google', [AccessController::class, 'google']);
         Route::post('account/register', [AccessController::class, 'register']);
         Route::post('login/submit', [AccessController::class, 'login']);
+
+        // Password recovery (emailed code) and phone sign-in (SMS code).
+        // Sending is limited harder than verifying to cap email/SMS costs.
+        Route::middleware('throttle:6,10')->group(function () {
+            Route::post('account/password/forgot', [AccountRecoveryController::class, 'forgotPassword']);
+            Route::post('account/phone/otp', [AccountRecoveryController::class, 'sendPhoneCode']);
+        });
+        Route::middleware('throttle:20,10')->group(function () {
+            Route::post('account/password/verify', [AccountRecoveryController::class, 'verifyPasswordCode']);
+            Route::post('account/password/reset', [AccountRecoveryController::class, 'resetPassword']);
+            Route::post('account/phone/login', [AccountRecoveryController::class, 'phoneLogin']);
+        });
 
         Route::group(['middleware' => ['auth:api']], function () {
             //
