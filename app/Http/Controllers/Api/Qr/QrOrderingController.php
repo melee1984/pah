@@ -10,6 +10,7 @@ use App\Model\CartItem;
 use App\Model\Orders\Orders;
 use App\PartnerLocationCheckoutOption;
 use App\PaymentMethod;
+use App\ProductLocationChannelAvailability;
 use App\Products;
 use App\QrOrderingCode;
 use App\QuickPayCheckout;
@@ -53,7 +54,7 @@ class QrOrderingController extends Controller
 
         $products = Products::query()
             ->where('user_id', $partner->user_id)
-            ->availableAtLocation($branchId)
+            ->availableAtLocation($branchId, ProductLocationChannelAvailability::QR)
             ->with([
                 'user.merchant',
                 'variants' => fn ($query) => $query->where('active', true)->orderBy('sorting'),
@@ -140,7 +141,7 @@ class QrOrderingController extends Controller
         $product = Products::query()
             ->whereKey($validated['product_id'])
             ->where('user_id', $code->partner->user_id)
-            ->availableAtLocation($branchId)
+            ->availableAtLocation($branchId, ProductLocationChannelAvailability::QR)
             ->with([
                 'user.merchant',
                 'variants' => fn ($query) => $query->where('active', true),
@@ -402,7 +403,7 @@ class QrOrderingController extends Controller
                     throw new \DomainException('Add at least one menu item before checkout.');
                 }
 
-                if ($cart->hasUnavailableProductsAtLocation()) {
+                if ($cart->hasUnavailableProductsAtLocation(ProductLocationChannelAvailability::QR)) {
                     throw new \DomainException(
                         'One or more items are no longer available at this branch. Please review your cart.'
                     );

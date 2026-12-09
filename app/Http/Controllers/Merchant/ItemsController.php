@@ -31,9 +31,9 @@ class ItemsController extends Controller
     }
 
     public function edit(Products $product) {
-    	
-        $product = Products::find($product->id);
+        abort_unless((int) $product->user_id === (int) Auth::id(), 404);
 
+        $product->load('locationChannelAvailability');
         $product->productImageCheck($product);
 
         if ($product->variants()->exists()) {
@@ -43,8 +43,12 @@ class ItemsController extends Controller
         }
 
         $product->user->merchant;
-     	// Filter Products 
-		return view('merchant.pages.product.edit', compact('product'));
+        $locations = $product->user->merchant->locations()
+            ->where('active', true)
+            ->orderBy('id')
+            ->get(['id', 'address_1', 'city']);
+
+        return view('merchant.pages.product.edit', compact('product', 'locations'));
     }
 
 }

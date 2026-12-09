@@ -7,6 +7,7 @@
       <div class="container-fluid merchant-products-container">
           <merchant-product-edit 
           :product="{{ $product }}"
+          :locations="{{ $locations }}"
           ></merchant-product-edit>   
       </div>
   </section>

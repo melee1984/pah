@@ -304,6 +304,31 @@ class QrOrderingTest extends TestCase
         $this->getJson("/api/qr/{$this->qrUuid}/branches/999/menu")->assertNotFound();
     }
 
+    public function test_qr_menu_and_checkout_honor_branch_qr_availability(): void
+    {
+        $setting = [
+            'product_id' => $this->productId,
+            'partner_location_id' => $this->branchId,
+            'active' => false,
+        ];
+        DB::table('product_location_channel_availability')->insert($setting + ['channel' => 'pos']);
+        $this->getJson($this->baseUrl().'/menu')->assertOk()->assertJsonCount(1, 'menu');
+
+        $session = $this->createQrSession();
+        $cartUrl = $this->baseUrl().'/carts/'.$session['session_id'];
+        $this->withHeader('X-QR-Session-Token', $session['token'])
+            ->postJson($cartUrl.'/items', ['product_id' => $this->productId])->assertCreated();
+
+        DB::table('product_location_channel_availability')->insert($setting + ['channel' => 'qr']);
+        $this->getJson($this->baseUrl().'/menu')->assertOk()->assertJsonCount(0, 'menu');
+        $this->postJson($cartUrl.'/items', ['product_id' => $this->productId])->assertUnprocessable();
+        $this->postJson($cartUrl.'/checkout', [
+            'full_name' => 'Guest Customer',
+            'mobile' => '09171234567',
+            'payment_method_id' => 3,
+        ])->assertConflict();
+    }
+
     public function test_qr_menu_exposes_original_and_promotional_prices(): void
     {
         DB::table('products')->where('id', $this->productId)->update([

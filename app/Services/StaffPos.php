@@ -11,6 +11,7 @@ use App\PartnerLocation;
 use App\PartnerLocationTable;
 use App\Partners;
 use App\PaymentMethod;
+use App\ProductLocationChannelAvailability;
 use App\Products;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -19,7 +20,7 @@ class StaffPos
 {
     public function menu(Partners $merchant, int $branchId)
     {
-        return Products::where('user_id', $merchant->user_id)->availableAtLocation($branchId)
+        return Products::where('user_id', $merchant->user_id)->availableAtLocation($branchId, ProductLocationChannelAvailability::POS)
             ->with([
                 'category',
                 'user.merchant',

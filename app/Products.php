@@ -46,8 +46,21 @@ class Products extends Model
         return $this->hasMany(ProductLocationAvailability::class, 'product_id');
     }
 
-    public function scopeAvailableAtLocation(Builder $query, int $locationId): Builder
+    public function locationChannelAvailability()
     {
+        return $this->hasMany(ProductLocationChannelAvailability::class, 'product_id');
+    }
+
+    public function scopeAvailableAtLocation(Builder $query, int $locationId, ?string $channel = null): Builder
+    {
+        if ($channel !== null) {
+            $query->whereDoesntHave('locationChannelAvailability', function (Builder $availability) use ($locationId, $channel) {
+                $availability->where('partner_location_id', $locationId)
+                    ->where('channel', $channel)
+                    ->where('active', false);
+            });
+        }
+
         return $query->where(function (Builder $availabilityQuery) use ($locationId) {
             $availabilityQuery
                 ->whereHas('locationAvailability', function (Builder $availability) use ($locationId) {
@@ -63,13 +76,21 @@ class Products extends Model
         });
     }
 
-    public function isAvailableAtLocation(int $locationId): bool
+    public function isAvailableAtLocation(int $locationId, ?string $channel = null): bool
     {
         $availability = $this->relationLoaded('locationAvailability')
             ? $this->locationAvailability->firstWhere('partner_location_id', $locationId)
             : $this->locationAvailability()->where('partner_location_id', $locationId)->first();
 
-        return $availability ? (bool) $availability->active : (bool) $this->active;
+        $active = $availability ? (bool) $availability->active : (bool) $this->active;
+        if (! $active || $channel === null) {
+            return $active;
+        }
+
+        return ! $this->locationChannelAvailability
+            ->where('partner_location_id', $locationId)
+            ->where('channel', $channel)
+            ->contains('active', false);
     }
 
     public static function scopeProductByActive($query) 

@@ -10,6 +10,7 @@ use App\Products;
 use App\ProductItemHeader;
 use App\PartnerLocation;
 use App\ProductLocationAvailability;
+use App\ProductLocationChannelAvailability;
 use App\User;
 use Auth;
 use Str;
@@ -236,6 +237,25 @@ class ItemController extends Controller
             'message' => 'Branch product availability updated successfully.',
             'location_active' => $request->boolean('active'),
         ]);
+    }
+
+    public function locationChannelStatus(Request $request, Products $product, PartnerLocation $partnerLocation, string $channel)
+    {
+        abort_unless(in_array($channel, [ProductLocationChannelAvailability::POS, ProductLocationChannelAvailability::QR], true), 404);
+        abort_unless((int) $product->user_id === (int) Auth::id(), 404);
+        abort_unless((int) $partnerLocation->partner_id === (int) Auth::user()->merchant?->id, 404);
+
+        $request->validate(['active' => ['required', 'boolean']]);
+        $active = $request->boolean('active');
+
+        ProductLocationChannelAvailability::query()->upsert([[
+            'product_id' => $product->id,
+            'partner_location_id' => $partnerLocation->id,
+            'channel' => $channel,
+            'active' => $active,
+        ]], ['product_id', 'partner_location_id', 'channel'], ['active']);
+
+        return response()->json(['active' => $active]);
     }
 
     private function merchantLocation(int $locationId): ?PartnerLocation

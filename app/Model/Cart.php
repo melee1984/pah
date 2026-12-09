@@ -88,17 +88,20 @@ class Cart extends Model
     return ($this->fulfillment_type ?: self::FULFILLMENT_DELIVERY) === self::FULFILLMENT_DELIVERY;
   }
 
-  public function hasUnavailableProductsAtLocation(): bool
+  public function hasUnavailableProductsAtLocation(?string $channel = null): bool
   {
     if (! $this->partner_location_address_id) {
       return true;
     }
 
     $this->loadMissing('details.item.locationAvailability');
+    if ($channel !== null) {
+      $this->loadMissing('details.item.locationChannelAvailability');
+    }
 
-    return $this->details->contains(function ($detail) {
+    return $this->details->contains(function ($detail) use ($channel) {
       return ! $detail->item
-        || ! $detail->item->isAvailableAtLocation((int) $this->partner_location_address_id);
+        || ! $detail->item->isAvailableAtLocation((int) $this->partner_location_address_id, $channel);
     });
   }
 

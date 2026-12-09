@@ -29,8 +29,53 @@
           </div>
         </section>
 
-        <section class="editor-card availability"><div class="section-heading"><span class="heading-icon"><i class="fas fa-eye" aria-hidden="true"></i></span><div><h3>Available to customers</h3><p>{{ field.active ? 'This product appears in your catalog.' : 'This product is hidden from customers.' }}</p></div></div><label class="switch" for="edit-active"><input id="edit-active" v-model="field.active" type="checkbox"><span></span><span class="sr-only">Available to customers</span></label></section>
-        <div class="form-actions"><a href="/merchant/products" class="cancel-button">Cancel</a><button type="submit" class="save-button" :disabled="isSubmit"><i :class="isSubmit ? 'fas fa-spinner fa-spin' : 'fas fa-check'" aria-hidden="true"></i> {{ isSubmit ? 'Saving changes…' : 'Save changes' }}</button></div>
+        <section class="editor-card availability">
+          <div class="section-heading">
+            <span class="heading-icon"><i class="fas fa-eye" aria-hidden="true"></i></span>
+            <div>
+              <h3>Available to customers</h3>
+              <p>Default for branches without their own availability setting.</p>
+            </div>
+          </div>
+          <label class="switch" for="edit-active">
+            <input id="edit-active" v-model="field.active" type="checkbox">
+            <span aria-hidden="true"></span>
+            <span class="sr-only">Available to customers</span>
+          </label>
+        </section>
+        <section v-if="locations.length" class="editor-card" aria-labelledby="menu-availability">
+          <div class="section-heading">
+            <span class="heading-icon"><i class="fas fa-store" aria-hidden="true"></i></span>
+            <div>
+              <h3 id="menu-availability">POS and QR menus</h3>
+              <p>Both menus also require the product to be available at the selected branch.</p>
+            </div>
+          </div>
+          <div class="card-fields">
+            <div class="form-group">
+              <label for="menu-branch">Branch</label>
+              <select id="menu-branch" v-model.number="menuLocationId" class="form-control" :disabled="savingMenuAvailability">
+                <option v-for="location in locations" :key="location.id" :value="Number(location.id)">
+                  {{ [location.address_1, location.city].filter(Boolean).join(', ') || 'Branch ' + location.id }}
+                </option>
+              </select>
+            </div>
+            <label v-for="channel in menuChannels" :key="channel.id" class="menu-switch-row">
+              <span>{{ channel.label }}</span>
+              <span class="switch">
+                <input
+                  type="checkbox"
+                  :checked="isChannelEnabled(channel.id)"
+                  :disabled="savingMenuAvailability || isSubmit"
+                  @change="updateMenuAvailability(channel.id, $event)"
+                >
+                <span aria-hidden="true"></span>
+              </span>
+            </label>
+            <small class="field-help">Menu switches save immediately.</small>
+          </div>
+        </section>
+        <div class="form-actions"><a href="/merchant/products" class="cancel-button">Cancel</a><button type="submit" class="save-button" :disabled="isSubmit || savingMenuAvailability"><i :class="isSubmit ? 'fas fa-spinner fa-spin' : 'fas fa-check'" aria-hidden="true"></i> {{ isSubmit ? 'Saving changes…' : 'Save changes' }}</button></div>
       </form>
 
       <aside class="preview-column"><div class="preview-card"><div class="preview-heading">Listing preview <i class="fas fa-eye" aria-hidden="true"></i></div><div class="preview-art"><img v-if="field.imgname && !imageError" :src="field.imgname + '&s=banner'" :alt="field.title || 'Product photo'" @error="imageError = true"><div v-else class="image-placeholder"><i class="fas fa-utensils" aria-hidden="true"></i><span>No product photo yet</span></div></div><div class="preview-body"><span class="preview-category">{{ selectedCategoryName }}</span><h3>{{ field.title || 'Your product name' }}</h3><p>{{ field.description || 'Your product description will appear here.' }}</p><div class="preview-price"><strong>{{ formatPrice(customerPrice) }}</strong><span v-if="hasSalePrice" class="old-price">{{ formatPrice(regularCustomerPrice) }}</span></div><div class="preview-price-breakdown" aria-live="polite"><div><span>Price amount</span><strong>{{ formatPrice(activePrice) }}</strong></div><div><span>Commission ({{ commissionPercent }}%)</span><strong>{{ commissionIsAdded ? '+' : '' }}{{ formatPrice(commissionAmount) }}</strong></div><div class="preview-total"><span>Customer price</span><strong>{{ formatPrice(customerPrice) }}</strong></div><small>{{ commissionIsAdded ? 'Commission is added to the price amount.' : 'Commission is included in the price amount.' }}</small></div></div><div class="preview-footer"><span class="status-dot" :class="{ inactive: !field.active }"></span>{{ field.active ? 'Available' : 'Unavailable' }}<span>Preview only</span></div></div></aside>
@@ -54,8 +99,14 @@ import VariantsComponent from './VariantsComponent.vue';
 
 export default {
   components: { 'product-variants-view': VariantsComponent },
-  props: { product: { type: Object, required: true } },
+  props: {
+    product: { type: Object, required: true },
+    locations: { type: Array, default: () => [] },
+  },
   data() {
+    const requestedLocationId = Number(new URLSearchParams(window.location.search).get('location_id'));
+    const menuLocation = this.locations.find((location) => Number(location.id) === requestedLocationId) || this.locations[0];
+
     return {
       field: {
         ...this.product,
@@ -64,6 +115,13 @@ export default {
         active: this.product.active === true || Number(this.product.active) === 1,
       },
       categories: [], errors: {}, isSubmit: false, isUploading: false, isDeleting: false,
+      menuLocationId: menuLocation ? Number(menuLocation.id) : null,
+      menuAvailability: this.product.location_channel_availability || [],
+      savingMenuAvailability: false,
+      menuChannels: [
+        { id: 'pos', label: 'Show in POS menu' },
+        { id: 'qr', label: 'Show in QR menu' },
+      ],
       fileImage: null, imageUploadError: '', imageError: false, activeTab: 'variations',
       tabs: [
         { id: 'variations', label: 'Variations', icon: 'fas fa-layer-group' },
@@ -94,6 +152,34 @@ export default {
     fetchRecord() {
       axios.get('/api/merchant/product/requirement').then((response) => { this.categories = response.data.categories || []; }).catch(() => { toastr.error('Could not load categories. Please refresh the page.'); });
     },
+    isChannelEnabled(channel) {
+      const setting = this.menuAvailability.find((item) =>
+        Number(item.partner_location_id) === this.menuLocationId && item.channel === channel
+      );
+      return setting ? setting.active : true;
+    },
+    async updateMenuAvailability(channel, event) {
+      const active = event.target.checked;
+      event.target.checked = this.isChannelEnabled(channel);
+      const locationId = this.menuLocationId;
+      this.savingMenuAvailability = true;
+
+      try {
+        const { data } = await axios.put(
+          `/api/merchant/product/${this.product.id}/location/${locationId}/channel/${channel}`,
+          { active }
+        );
+        this.menuAvailability = this.menuAvailability.filter((item) =>
+          Number(item.partner_location_id) !== locationId || item.channel !== channel
+        );
+        this.menuAvailability.push({ partner_location_id: locationId, channel, active: data.active });
+        toastr.success('Menu availability updated.');
+      } catch {
+        toastr.error('Could not update menu availability. Please try again.');
+      } finally {
+        this.savingMenuAvailability = false;
+      }
+    },
     validateForm() {
       const errors = {};
       if (!this.field.title?.trim()) errors.title = 'Enter a product name.';
@@ -106,7 +192,7 @@ export default {
       return !Object.keys(errors).length;
     },
     onSubmit() {
-      if (this.isSubmit || !this.validateForm()) return;
+      if (this.isSubmit || this.savingMenuAvailability || !this.validateForm()) return;
       this.isSubmit = true;
       axios.put(`/api/merchant/product/${this.product.id}/submit`, {
         title: this.field.title, description: this.field.description, category_id: this.field.category_id,
@@ -166,6 +252,15 @@ export default {
 </script>
 
 <style scoped>
+.menu-switch-row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.menu-switch-row input:disabled + span { opacity: 0.6; }
+
 .product-editor { color: var(--admin-ink); padding-bottom: 2rem; }.editor-header { margin-bottom: 1.4rem; }.back-link { color: var(--admin-muted); display: block; font-size: .8rem; font-weight: 700; margin-bottom: 1.25rem; }.back-link:hover { color: var(--admin-red); }.back-link i { margin-right: .35rem; }.eyebrow { color: var(--admin-red); display: block; font-size: .7rem; font-weight: 800; letter-spacing: .12em; margin-bottom: .3rem; text-transform: uppercase; }.editor-header h2 { font-size: 1.75rem; font-weight: 800; margin: 0 0 .3rem; }.editor-header p { color: var(--admin-muted); margin: 0; }
 .editor-layout { align-items: start; display: grid; gap: 1.25rem; grid-template-columns: minmax(0,1fr) 310px; }.editor-form { min-width: 0; }.editor-card,.preview-card { background: #fff; border: 1px solid var(--admin-line); border-radius: 15px; box-shadow: 0 5px 22px rgba(23,27,29,.04); margin-bottom: 1rem; overflow: hidden; }.section-heading { align-items: center; border-bottom: 1px solid #f0ece8; display: flex; gap: .85rem; padding: 1.15rem 1.35rem; }.heading-icon { align-items: center; background: #fff0ee; border-radius: 10px; color: var(--admin-red); display: flex; flex: 0 0 40px; height: 40px; justify-content: center; }.section-heading h3 { font-size: 1rem; font-weight: 800; margin: 0 0 .2rem; }.section-heading p { color: var(--admin-muted); font-size: .78rem; margin: 0; }.card-fields { padding: 1.35rem; }.form-group { margin-bottom: 1.25rem; }.form-group.last { margin-bottom: 0; }
 label { color: #30383c; display: block; font-size: .79rem; font-weight: 700; margin-bottom: .45rem; }.required { color: var(--admin-red); }label em { color: #9ca4a8; font-size: .7rem; font-style: normal; font-weight: 500; margin-left: .25rem; }.form-control { background: #fff; border: 1px solid #dedfdf; border-radius: 9px; color: var(--admin-ink); font-size: .86rem; min-height: 45px; padding: .65rem .85rem; }.form-control::placeholder { color: #a4aaad; }.form-control:focus { border-color: var(--admin-red); box-shadow: 0 0 0 3px rgba(239,59,53,.1); }textarea.form-control { min-height: 125px; resize: vertical; }.field-help,.field-error { display: block; font-size: .72rem; margin-top: .4rem; }.field-help { color: #879095; }.field-error { color: #bd2924; }.price-grid { display: grid; gap: 1rem; grid-template-columns: repeat(2,minmax(0,1fr)); }.money-input { position: relative; }.money-input > span { color: #7a8388; font-weight: 700; left: .85rem; position: absolute; top: 50%; transform: translateY(-50%); }.money-input input { padding-left: 1.85rem; }.commission-note { align-items: center; background: #f8f9fa; border-radius: 9px; color: #6e777b; display: flex; font-size: .74rem; gap: .55rem; margin-top: 1.1rem; padding: .75rem .85rem; }.commission-note i { color: var(--admin-red); }

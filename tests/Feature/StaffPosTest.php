@@ -482,6 +482,33 @@ class StaffPosTest extends TestCase
         $this->assertSame(0, Cart::count());
     }
 
+    public function test_merchant_can_hide_a_product_from_the_branch_pos_independently(): void
+    {
+        $url = '/api/merchant/product/1/location/1/channel/';
+        $this->actingAs($this->accounts['owner'])
+            ->putJson($url.'qr', ['active' => false])->assertOk();
+
+        $this->actingAs($this->accounts['cashier'])
+            ->getJson('/merchant/staff/data')->assertOk()->assertJsonCount(1, 'menu');
+
+        $this->actingAs($this->accounts['owner'])
+            ->putJson($url.'pos', ['active' => false])->assertOk()->assertJsonPath('active', false);
+        $this->putJson('/api/merchant/product/1/location/3/channel/pos', ['active' => false])->assertNotFound();
+        $this->get('/merchant/product/1/edit?location_id=1')->assertOk()
+            ->assertViewHas('locations', fn ($locations) => $locations->contains('id', 1))
+            ->assertViewHas('product', fn ($product) => $product->locationChannelAvailability
+                ->where('partner_location_id', 1)->where('active', false)->count() === 2);
+
+        $this->actingAs($this->accounts['cashier'])
+            ->getJson('/merchant/staff/data')->assertOk()->assertJsonCount(0, 'menu');
+        $this->postJson('/merchant/staff/pos/quote', $this->input())->assertUnprocessable();
+
+        $this->actingAs($this->accounts['owner'])
+            ->putJson($url.'pos', ['active' => true])->assertOk()->assertJsonPath('active', true);
+        $this->actingAs($this->accounts['cashier'])
+            ->getJson('/merchant/staff/data')->assertOk()->assertJsonCount(1, 'menu');
+    }
+
     public function test_pos_menu_uses_existing_categories_descriptions_and_optional_photos(): void
     {
         DB::table('category')->insert(['id' => 1, 'user_id' => $this->accounts['owner']->id, 'name' => 'Mains']);

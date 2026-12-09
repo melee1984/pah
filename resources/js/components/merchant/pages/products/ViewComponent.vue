@@ -17,6 +17,7 @@
         <div>
           <span class="eyebrow">Branch availability</span>
           <strong>Choose the location whose product list you want to manage</strong>
+          <small>Branches use the product default until you set their availability here.</small>
         </div>
         <select v-model.number="selectedLocationId" class="form-control" @change="changeLocation">
           <option v-for="location in locations" :key="location.id" :value="location.id">
@@ -141,7 +142,7 @@
               <div class="product-copy">
                 <div class="product-title-line">
                   <a :href="productEditUrl(product)" class="product-title">{{ product.title }}</a>
-                  <span class="status-pill" :class="isActive(product) ? 'is-active' : 'is-inactive'">
+                  <span v-if="selectedLocationId" class="status-pill" :class="isActive(product) ? 'is-active' : 'is-inactive'">
                     {{ isActive(product) ? 'Available here' : 'Unavailable here' }}
                   </span>
                 </div>
@@ -154,18 +155,15 @@
               </div>
 
               <div class="product-actions">
-                <label class="availability-switch" :for="'product-status-' + product.id">
+                <label v-if="selectedLocationId" class="availability-switch">
+                  <span class="availability-label">Available at this branch</span>
                   <input
-                    :id="'product-status-' + product.id"
-                    v-model="product.location_active"
                     type="checkbox"
-                    :true-value="true"
-                    :false-value="false"
-                    :disabled="!selectedLocationId"
-                    @change="updateStatus(product)"
+                    :checked="isActive(product)"
+                    :disabled="savingAvailability[product.id]"
+                    @change="updateBranchAvailability(product, $event)"
                   >
-                  <span class="switch-track"><span class="switch-thumb"></span></span>
-                  <span class="switch-label">{{ isActive(product) ? 'On' : 'Off' }}</span>
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                 </label>
                 <a :href="productEditUrl(product)" class="edit-button" :aria-label="'Edit ' + product.title">
                   <i class="fas fa-pen"></i>
@@ -216,6 +214,7 @@ export default {
       locations: [],
       selectedLocationId: null,
       hasRestoredLocation: false,
+      savingAvailability: {},
     };
   },
   mounted() {
@@ -305,23 +304,26 @@ export default {
           this.isLoading = false;
         });
     },
-    updateStatus(product) {
-      const requestedStatus = this.isActive(product) ? 1 : 0;
+    async updateBranchAvailability(product, event) {
+      const locationId = this.selectedLocationId;
+      const active = event.target.checked;
+      event.target.checked = this.isActive(product);
+      this.$set(this.savingAvailability, product.id, true);
 
-      axios.put(`/api/merchant/product/${product.id}/location/${this.selectedLocationId}/status?api_token=${api_token}`, {
-        active: requestedStatus,
-      })
-        .then((response) => {
-          if (response.data.status) {
-            toastr.success(response.data.message);
-          } else {
-            toastr.info(response.data.message);
-          }
-        })
-        .catch((error) => {
-          product.location_active = requestedStatus ? 0 : 1;
-          toastr.error(error.message);
-        });
+      try {
+        const { data } = await axios.put(`/api/merchant/product/${product.id}/location/${locationId}/status?api_token=${api_token}`, { active });
+        const currentProduct = this.productsTemp.find((item) => item.id === product.id) || product;
+        const otherLocations = currentProduct.location_availability.filter((item) => Number(item.partner_location_id) !== locationId);
+        currentProduct.location_availability = [
+          ...otherLocations,
+          { partner_location_id: locationId, active: data.location_active },
+        ];
+        toastr.success(data.message);
+      } catch {
+        toastr.error('Could not update availability. Please try again.');
+      } finally {
+        this.$delete(this.savingAvailability, product.id);
+      }
     },
     changeLocation() {
       window.localStorage.setItem(this.branchStorageKey(), String(this.selectedLocationId));
@@ -331,13 +333,15 @@ export default {
       return `merchant-product-location-${this.merchant.id || 'current'}`;
     },
     isActive(product) {
-      return product.location_active === true || Number(product.location_active) === 1;
+      const availability = product.location_availability.find((item) => Number(item.partner_location_id) === this.selectedLocationId);
+      return availability ? availability.active : Number(product.active) === 1;
     },
     branchLabel(location) {
       return [location.address_1, location.city].filter(Boolean).join(', ') || `Branch ${location.id}`;
     },
     productEditUrl(product) {
-      return `/merchant/product/${product.id}/edit`;
+      const branch = this.selectedLocationId ? `?location_id=${this.selectedLocationId}` : '';
+      return `/merchant/product/${product.id}/edit${branch}`;
     },
     formatPrice(price) {
       const value = Number(price);
@@ -455,6 +459,7 @@ export default {
 }
 
 .branch-selector strong { display: block; font-size: 0.9rem; }
+.branch-selector small { display: block; color: var(--admin-muted); }
 .branch-selector .form-control { max-width: 360px; }
 
 .stat-card {
@@ -621,7 +626,7 @@ export default {
   border-bottom: 1px solid #eef0f3;
   display: grid;
   gap: 1rem;
-  grid-template-columns: 64px minmax(150px, 1fr) 115px 132px;
+  grid-template-columns: 64px minmax(0, 1fr) 80px auto;
   padding: 1rem 0;
 }
 
@@ -711,8 +716,11 @@ export default {
   cursor: pointer;
   display: inline-flex;
   gap: 0.4rem;
+  justify-content: space-between;
   margin: 0;
 }
+
+.availability-label { color: #727b88; font-size: 0.7rem; font-weight: 700; }
 
 .availability-switch input {
   height: 1px;
@@ -725,6 +733,7 @@ export default {
   background: #c9ced6;
   border-radius: 999px;
   height: 22px;
+  flex: 0 0 39px;
   padding: 3px;
   transition: background 0.15s ease;
   width: 39px;
@@ -743,8 +752,7 @@ export default {
 .availability-switch input:checked + .switch-track { background: #2fa46b; }
 .availability-switch input:checked + .switch-track .switch-thumb { transform: translateX(17px); }
 .availability-switch input:focus + .switch-track { box-shadow: 0 0 0 3px rgba(47, 164, 107, 0.18); }
-
-.switch-label { color: #727b88; font-size: 0.7rem; font-weight: 700; width: 19px; }
+.availability-switch input:disabled + .switch-track { opacity: 0.6; }
 
 .edit-button {
   align-items: center;
@@ -803,7 +811,7 @@ export default {
   .category-list { display: flex; gap: 0.4rem; overflow-x: auto; padding: 0.7rem; }
   .category-button { display: inline-flex; flex: 0 0 auto; width: auto; }
   .category-button i { display: none; }
-  .product-row { grid-template-columns: 64px minmax(140px, 1fr) 105px; }
+  .product-row { grid-template-columns: 64px minmax(0, 1fr) auto; }
   .product-actions { grid-column: 3; grid-row: 1; }
   .product-price { grid-column: 3; grid-row: 2; text-align: right; }
   .product-copy { grid-row: span 2; }
@@ -823,6 +831,7 @@ export default {
 }
 
 @media (max-width: 575.98px) {
+  .branch-selector { align-items: stretch; flex-direction: column; }
   .product-hero { flex-direction: column; gap: 1rem; }
   .product-hero .add-product-button { width: 100%; justify-content: center; }
   .catalog-stats { grid-template-columns: repeat(3, 1fr); }
@@ -832,7 +841,7 @@ export default {
   .product-copy { grid-column: 2 / 4; grid-row: 1; padding-right: 0.25rem; }
   .product-image-link { grid-column: 1; grid-row: 1 / 3; }
   .product-price { grid-column: 2; grid-row: 2; text-align: left; }
-  .product-actions { grid-column: 3; grid-row: 2; }
+  .product-actions { grid-column: 1 / -1; grid-row: 3; justify-content: space-between; }
   .status-pill { display: none; }
 }
 </style>

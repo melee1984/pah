@@ -44,6 +44,7 @@ Route::prefix('merchant')->middleware(['api', 'web', 'merchant.staff.access'])->
     Route::post('product/{product}/upload/submit', [MerchantItemController::class, 'uploadImage']);
     Route::put('product/{product}/status/submit', [MerchantItemController::class, 'status']);
     Route::put('product/{product}/location/{partnerLocation}/status', [MerchantItemController::class, 'locationStatus']);
+    Route::put('product/{product}/location/{partnerLocation}/channel/{channel}', [MerchantItemController::class, 'locationChannelStatus']);
 
     // Merchant Category
     Route::get('category/list', [MerchantCategoryController::class, 'getList']);
