@@ -8,6 +8,7 @@ use App\Model\Orders\Orders;
 use App\Partners;
 use App\StatementAccount;
 use App\Services\AdminCityScope;
+use App\Services\StatementPayments;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,7 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class StatementAccountController extends Controller
 {
-    public function __construct(private readonly AdminCityScope $cityScope) {}
+    public function __construct(
+        private readonly AdminCityScope $cityScope,
+        private readonly StatementPayments $statementPayments,
+    ) {}
 
     public function index(Request $request)
     {
@@ -62,7 +66,9 @@ class StatementAccountController extends Controller
             ->paginate(15, ['*'], 'statements_page')
             ->withQueryString();
 
-        return view('dashboard.pages.statements.index', compact('filters', 'merchants', 'orders', 'statements'));
+        $payments = $this->statementPayments->forOrders($orders->getCollection());
+
+        return view('dashboard.pages.statements.index', compact('filters', 'merchants', 'orders', 'statements', 'payments'));
     }
 
     private function dateRange(?string $dateRange): array
@@ -109,6 +115,8 @@ class StatementAccountController extends Controller
             'partner_id' => ['required', 'integer', Rule::exists('partners', 'id')],
             'order_ids' => ['required', 'array', 'min:1'],
             'order_ids.*' => ['integer', 'distinct'],
+            'funds_recipients' => ['sometimes', 'array'],
+            'funds_recipients.*' => ['nullable', Rule::in([StatementPayments::MERCHANT, StatementPayments::PAHATUD])],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -141,11 +149,14 @@ class StatementAccountController extends Controller
                 ]);
             }
 
-            $lines = $orders->map(function (Orders $order) {
+            $payments = $this->statementPayments->forOrders($orders);
+            $lines = $orders->map(function (Orders $order) use ($payments, $validated) {
                 $summary = $order->cart->cartItemSummary();
                 $amount = fn ($key) => (float) str_replace(',', '', (string) ($summary[$key] ?? 0));
                 $total = $amount('total');
                 $commission = $amount('total_comm');
+                $payment = $payments->get($order->id);
+                $payment['funds_recipient'] ??= $validated['funds_recipients'][$order->id] ?? null;
 
                 return [
                     'order_id' => $order->id,
@@ -162,7 +173,7 @@ class StatementAccountController extends Controller
                     'total_amount' => $total,
                     'commission_amount' => $commission,
                     'merchant_net_amount' => $total - $commission,
-                ];
+                ] + $payment;
             });
 
             $statement = StatementAccount::create([
@@ -198,8 +209,9 @@ class StatementAccountController extends Controller
     public function show(StatementAccount $statement)
     {
         $statement->load(['partner', 'items', 'creator']);
+        $payments = $this->statementPayments->forStatement($statement);
 
-        return view('dashboard.pages.statements.show', compact('statement'));
+        return view('dashboard.pages.statements.show', compact('statement', 'payments'));
     }
 
     public function publish(StatementAccount $statement)

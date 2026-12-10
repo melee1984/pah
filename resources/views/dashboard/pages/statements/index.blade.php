@@ -30,13 +30,14 @@
                 </div>
                 <div class="table-responsive">
                     <table class="table dashboard-data-table statement-order-table">
-                        <thead><tr><th></th><th>Completed</th><th>Merchant / order</th><th>Order type</th><th>Status</th><th>Total</th><th>Pahatud commission</th><th>Delivery fee</th><th>Convenience fee</th><th>VAT</th><th>Merchant net</th></tr></thead>
+                        <thead><tr><th></th><th>Completed</th><th>Merchant / order</th><th>Order type</th><th>Payment method</th><th>Funds received by</th><th>Status</th><th>Total</th><th>Pahatud commission</th><th>Delivery fee</th><th>Convenience fee</th><th>VAT</th><th>Merchant net</th></tr></thead>
                         <tbody>
                         @forelse ($orders as $order)
                             @php
                                 $summary = $order->statement_summary;
                                 $money = fn ($key) => (float) str_replace(',', '', (string) ($summary[$key] ?? 0));
                                 $canSelect = (string) ($filters['merchant'] ?? '') === (string) $order->partner_id;
+                                $payment = $payments->get($order->id);
                             @endphp
                             <tr>
                                 <td>@if($canSelect)<input class="statement-order-checkbox" type="checkbox" name="order_ids[]" value="{{ $order->id }}" @checked(in_array($order->id, old('order_ids', []))) aria-label="Select order {{ $order->cart?->order_no ?? $order->id }}">@else<span class="text-muted">—</span>@endif</td>
@@ -44,6 +45,20 @@
                                 <td><strong>{{ $order->partner?->restaurant_name ?? 'Unavailable' }}</strong><small>Order #{{ $order->cart?->order_no ?? $order->id }}</small></td>
                                 @php($orderType = $order->cart?->fulfillment_type ?: 'delivery')
                                 <td><span class="order-option-badge is-{{ $orderType }}"><i class="fas {{ $orderType === 'pickup' ? 'fa-shopping-bag' : ($orderType === 'dine_in' ? 'fa-utensils' : 'fa-motorcycle') }}" aria-hidden="true"></i>{{ $orderType === 'dine_in' ? 'Dine-in' : ucfirst($orderType) }}</span></td>
+                                <td>{{ $payment['payment_method_name'] ?? 'Unknown' }}</td>
+                                <td>
+                                    @if($payment['funds_recipient'])
+                                        Merchant
+                                    @elseif($canSelect)
+                                        <select class="form-control form-control-sm" name="funds_recipients[{{ $order->id }}]" aria-label="Funds received by for order {{ $order->cart?->order_no ?? $order->id }}">
+                                            <option value="">Needs review</option>
+                                            <option value="merchant" @selected(old('funds_recipients.'.$order->id) === 'merchant')>Merchant</option>
+                                            <option value="pahatud" @selected(old('funds_recipients.'.$order->id) === 'pahatud')>Pahatud</option>
+                                        </select>
+                                    @else
+                                        Needs review
+                                    @endif
+                                </td>
                                 <td><span class="dashboard-status-pill is-success">{{ $order->orderStatus?->title ?? 'Completed' }}</span></td>
                                 <td class="dashboard-money">₱{{ number_format($money('total'), 2) }}</td>
                                 <td class="dashboard-money">₱{{ number_format($money('total_comm'), 2) }}</td>
@@ -53,7 +68,7 @@
                                 <td class="dashboard-money"><strong>₱{{ number_format($money('total') - $money('total_comm'), 2) }}</strong></td>
                             </tr>
                         @empty
-                            <tr><td colspan="11" class="dashboard-table-empty">No unprocessed completed orders match this search.</td></tr>
+                            <tr><td colspan="13" class="dashboard-table-empty">No unprocessed completed orders match this search.</td></tr>
                         @endforelse
                         </tbody>
                     </table>

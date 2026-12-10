@@ -22,6 +22,10 @@ class StatementAccountItem extends Model
         'total_amount',
         'commission_amount',
         'merchant_net_amount',
+        'payment_method_id',
+        'payment_method_name',
+        'payment_type',
+        'funds_recipient',
     ];
 
     protected $casts = [

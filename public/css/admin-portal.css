@@ -699,6 +699,10 @@ a.dashboard-availability-row:hover { color: var(--admin-ink); text-decoration: n
 .statement-summary-grid strong { font-size: 17px; }
 .statement-summary-grid .is-net { background: #fff1ef; border-color: #f0cac6; }
 .statement-summary-grid .is-net strong { color: var(--admin-red); }
+.statement-settlement { margin-bottom: 20px; }
+.statement-settlement h3 { font-size: 16px; font-weight: 800; margin-bottom: 10px; }
+.statement-settlement .statement-summary-grid { margin: 0 0 8px; max-width: none; }
+.statement-settlement p { color: var(--admin-muted); font-size: 12px; margin: 4px 0; }
 .statement-read-only { border: 1px solid var(--admin-line); color: var(--admin-muted); font-size: 11px; }
 .statement-page-actions { align-items: center; display: flex; gap: 8px; }
 .statement-view-toolbar { align-items: center; background: #fff; border: 1px solid var(--admin-line); border-radius: 12px; display: flex; justify-content: space-between; margin-bottom: 14px; padding: 13px 16px; }
@@ -743,12 +747,14 @@ a.dashboard-availability-row:hover { color: var(--admin-ink); text-decoration: n
     .pahatud-merchant .statement-document-header,
     .pahatud-merchant .statement-parties,
     .pahatud-merchant .statement-summary-grid,
+    .pahatud-merchant .statement-settlement,
     .pahatud-merchant .statement-note { break-inside: avoid; }
     .pahatud-merchant .statement-detail-table { font-size: 7.5pt; min-width: 0 !important; width: 100% !important; }
     .pahatud-merchant .statement-detail-table thead { display: table-header-group; }
     .pahatud-merchant .statement-detail-table tr { break-inside: avoid; }
     .pahatud-merchant .statement-detail-table th,
     .pahatud-merchant .statement-detail-table td { padding: 5px 4px !important; white-space: nowrap; }
+    .pahatud-merchant .statement-detail-table .statement-payment-cell { white-space: normal; overflow-wrap: anywhere; }
     .pahatud-merchant .table-responsive { overflow: visible !important; }
     .pahatud-merchant .statement-summary-grid { margin-top: 12px; }
     .pahatud-merchant .dashboard-status-pill { border: 1px solid #777 !important; color: #111 !important; }

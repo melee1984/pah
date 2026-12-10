@@ -18,4 +18,9 @@ class DiningPayment extends Model
     {
         return $this->belongsTo(DiningBill::class, 'dining_bill_id');
     }
+
+    public function method()
+    {
+        return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
+    }
 }

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Merchant;
 
 use App\Http\Controllers\Controller;
+use App\Services\StatementPayments;
 use App\StatementAccount;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class ReportController extends Controller
@@ -41,13 +43,18 @@ class ReportController extends Controller
         return view('merchant.pages.reports.soa', compact('statements'));
     }
 
-    public function statement(StatementAccount $statement)
+    public function statement(StatementAccount $statement, Request $request, StatementPayments $statementPayments)
     {
         $merchant = Auth::user()->ownedMerchant()->firstOrFail();
         abort_unless((int) $statement->partner_id === (int) $merchant->id, 404);
         abort_unless($statement->isPublished(), 404);
         $statement->load(['partner', 'items']);
+        $payments = $statementPayments->forStatement($statement);
 
-        return view('merchant.pages.reports.statement', compact('statement'));
+        $view = $request->boolean('print')
+            ? 'merchant.pages.reports.statement-print'
+            : 'merchant.pages.reports.statement';
+
+        return view($view, compact('statement', 'payments'));
     }
 }
