@@ -51,6 +51,7 @@ Route::post('/search', [RestaurantPageController::class, 'search'])->name('searc
 Route::get('/home', [PageController::class, 'index'])->name('/');
 Route::get('/app', [PageController::class, 'apps'])->name('apps.index');
 Route::get('/about-us', [PageController::class, 'aboutus'])->name('aboutus');
+Route::get('/looking-for-investor', [PageController::class, 'investor'])->name('investor');
 Route::get('/be-partner', [PageController::class, 'bepartner'])->name('bepartner');
 
 Route::get('/contact-us', [PageController::class, 'contactus'])->name('contactus');

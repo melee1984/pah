@@ -1367,6 +1367,7 @@ html {
 .public-contact-page,
 .public-policy-page,
 .public-about-page,
+.public-investor-page,
 .public-footer {
     font-family: 'DM Sans', sans-serif;
 }
@@ -1584,6 +1585,21 @@ html {
 .public-value-grid h3 { color: #1d2224; font-family: 'Manrope', sans-serif; font-size: 19px; margin: 18px 0 8px; }
 .public-value-grid p { color: #687176; line-height: 1.7; margin: 0; }
 
+.public-investor-page { background: #f7f7f6; padding: 78px 0 100px; }
+.public-investor-intro { align-items: start; display: grid; gap: 45px; grid-template-columns: minmax(0, 1.15fr) minmax(320px, .85fr); }
+.public-investor-copy h2 { color: #171b1d; font-family: 'Manrope', sans-serif; font-size: clamp(32px, 4vw, 46px); letter-spacing: -1.4px; margin: 10px 0 20px; }
+.public-investor-copy > p { color: #626c70; font-size: 16px; line-height: 1.8; max-width: 680px; }
+.public-investor-highlights { display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); margin-top: 32px; }
+.public-investor-highlights article { background: #fff; border: 1px solid #ebe7e3; border-radius: 15px; padding: 22px; }
+.public-investor-highlights i { color: #ef3b35; font-size: 27px; }
+.public-investor-highlights h3 { color: #1d2224; font-family: 'Manrope', sans-serif; font-size: 16px; margin: 14px 0 7px; }
+.public-investor-highlights p { color: #737c7f; font-size: 13px; line-height: 1.65; margin: 0; }
+.public-investor-card { background: #201817; border-radius: 22px; box-shadow: 0 24px 55px rgba(49, 29, 25, .16); color: #fff; padding: 34px; }
+.public-investor-card > i { align-items: center; background: #ef3b35; border-radius: 12px; display: flex; font-size: 24px; height: 48px; justify-content: center; width: 48px; }
+.public-investor-card h2 { color: #fff; font-family: 'Manrope', sans-serif; font-size: 28px; margin: 24px 0 12px; }
+.public-investor-card p { color: #c2b9b6; line-height: 1.7; margin-bottom: 23px; }
+.public-investor-card .public-primary-link { margin-top: 0; }
+
 /* System status */
 .status-page-hero, .status-page-content { font-family: 'DM Sans', sans-serif; }
 .status-page-hero { background: linear-gradient(135deg, #fff9f5 0%, #fff 56%, #fff0ee 100%); border-bottom: 1px solid #eee7e2; padding: 58px 0 66px; }
@@ -1707,11 +1723,11 @@ body.home-dialog-open { overflow: hidden; }
     .public-hero-actions { align-items: stretch; flex-direction: column; }
     .public-hero-actions a { width: 100%; }
     .public-support-card { border-radius: 20px; padding: 25px 22px 20px; }
-    .public-contact-page, .public-policy-page, .public-about-page { padding: 50px 0 70px; }
+    .public-contact-page, .public-policy-page, .public-about-page, .public-investor-page { padding: 50px 0 70px; }
     .public-contact-form { margin-top: 30px; }
     .public-contact-form form.public-contact-form-fields { grid-template-columns: 1fr; }
     .public-contact-form label { width: 100%; }
-    .public-value-grid, .public-footer-grid { grid-template-columns: 1fr; }
+    .public-value-grid, .public-footer-grid, .public-investor-intro, .public-investor-highlights { grid-template-columns: 1fr; }
     .public-footer-callout { align-items: flex-start; flex-direction: column; gap: 22px; padding: 28px; }
     .public-footer-callout h2 { font-size: 22px; }
     .public-footer-grid { gap: 30px; padding-top: 20px; }

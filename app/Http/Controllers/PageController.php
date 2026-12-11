@@ -50,6 +50,10 @@ class PageController extends Controller
 
         return view('pages.about');
     }
+    public function investor() {
+
+        return view('pages.investor');
+    }
     public function apps() {
 
         return view('pages.apps');
