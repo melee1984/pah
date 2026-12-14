@@ -55,7 +55,7 @@ class MerchantOrderReceipt
         foreach ($cart->details as $detail) {
             $quantity = max(1, (int) $detail->qty);
             $name = $detail->item?->title ?: 'Item #'.$detail->item_id;
-            $unitPrice = (float) $detail->price + (float) $detail->variance_total;
+            $unitPrice = $cart->unitPrice($detail);
             $lines[] = $this->columns(
                 $quantity.'x '.$name,
                 $this->money($quantity * $unitPrice),

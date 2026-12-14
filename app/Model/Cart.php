@@ -4,6 +4,7 @@ namespace App\Model;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Schema;
 use DateTime;
 use DateInterval;
 use DatePeriod;
@@ -37,7 +38,20 @@ class Cart extends Model
   protected $fillable = array('user_id', 'session_id', 'active', 'ip_address', 'partner_id', 'address_id', 'payment_id', 'user_long', 'user_lat', 'delivery_date', 'delivery_time', 'sms_code_validated_at', 'partner_location_address_id', 'fulfillment_type', 'dining_table_id', 'order_source', 'qr_ordering_code_id', 'delivery_fee', 'distance_rate', 'duration', 'origin', 'destination', 'discount_amount', 'discount_code', 'notes', 'pos_request_hash');
   protected $hidden = array('created_at', 'updated_at', 'processed_at', 'user_id', 'ip_address', 'pos_request_hash');
 
+  protected $casts = ['commission_pricing' => 'array'];
+
   public $timestamps = true;
+
+  protected static function booted(): void
+  {
+    static::saving(function (Cart $cart) {
+      if ($cart->order_no && $cart->isDirty('order_no') && ! $cart->getRawOriginal('order_no')
+          && $cart->commission_pricing === null
+          && Schema::hasColumn('cart', 'commission_pricing')) {
+        $cart->commission_pricing = $cart->currentCommissionPricing();
+      }
+    });
+  }
 
   /**
    * Validate User if has Admin Roles 
@@ -384,32 +398,23 @@ class Cart extends Model
       ? $this->getRelation('details')
       : CartItem::query()->where('cart_id', $this->getKey())->get();
 
-    $fulfillmentCommissionPercentage = $this->fulfillmentCommissionPercentage();
-    $commissionIsAddedToPrice = $fulfillmentCommissionPercentage !== null
-      && $this->commissionIsAddedToPrice();
+    $pricing = $this->commissionPricing();
 
     foreach ($items as $item) {
       $itemQty = (int) $item->qty;
-      $itemPrice = (float) $item->price + (float) $item->variance_total;
-      $itemCommission = (float) $item->price_comm_total + (float) $item->variance_total_comm_total;
-
-      if ($commissionIsAddedToPrice) {
-        $basePrice = max(0, $itemPrice - $itemCommission);
-        $adjustedCommission = round($basePrice * ($fulfillmentCommissionPercentage / 100), 2);
-        $fulfillmentDiscount += $itemQty * max(0, $itemCommission - $adjustedCommission);
-        $itemCommission = $adjustedCommission;
-      }
+      [$itemPrice, $itemCommission, $legacyAdjustment] = $this->commissionLineAmounts($item, $pricing);
 
       $qty += $itemQty;
       $subTotal += $itemQty * $itemPrice;
       $totalCommission += $itemQty * $itemCommission;
       $discount += $itemQty * (float) $item->discount_amount;
+      $fulfillmentDiscount += $itemQty * $legacyAdjustment;
     }
 
     $discount += $fulfillmentDiscount;
 
-    if ($fulfillmentCommissionPercentage !== null && ! $commissionIsAddedToPrice) {
-      $totalCommission = round($subTotal * ($fulfillmentCommissionPercentage / 100), 2);
+    if ($pricing['rate'] !== null && ! $pricing['addup']) {
+      $totalCommission = round($subTotal * ($pricing['rate'] / 100), 2);
     }
 
     $convenienceFeeBase = max(0, $subTotal - $fulfillmentDiscount);
@@ -431,26 +436,63 @@ class Cart extends Model
 
   public function fulfillmentCommissionPercentage(): ?float
   {
-    $fulfillmentType = $this->fulfillment_type ?: self::FULFILLMENT_DELIVERY;
-
-    if (! in_array($fulfillmentType, [self::FULFILLMENT_PICKUP, self::FULFILLMENT_DINE_IN], true)) {
-      return null;
-    }
-
-    return (float) config('checkout.non_delivery_commission_percentage', 5);
+    return $this->commissionPricing()['rate'];
   }
 
-  private function commissionIsAddedToPrice(): bool
+  public function unitPrice(CartItem $item): float
   {
-    if ($this->relationLoaded('partner')) {
-      return (bool) $this->getRelation('partner')?->addup;
+    return $this->commissionLineAmounts($item, $this->commissionPricing())[0];
+  }
+
+  private function commissionLineAmounts(CartItem $item, array $pricing): array
+  {
+    $price = (float) $item->price + (float) $item->variance_total;
+    $commission = (float) $item->price_comm_total + (float) $item->variance_total_comm_total;
+
+    if ($pricing['rate'] === null || ! $pricing['addup']) {
+      return [$price, $commission, 0];
     }
 
-    if (! $this->partner_id) {
-      return false;
+    $basePrice = max(0, $price - $commission);
+    $adjustedCommission = round($basePrice * ($pricing['rate'] / 100), 2);
+
+    if ($pricing['legacy']) {
+      return [$price, $adjustedCommission, max(0, $commission - $adjustedCommission)];
     }
 
-    return (bool) $this->partner()->value('addup');
+    return [$basePrice + $adjustedCommission, $adjustedCommission, 0];
+  }
+
+  public function commissionPricing(): array
+  {
+    if ($this->commission_pricing !== null) {
+      return $this->commission_pricing;
+    }
+
+    // Orders placed before rates were saved must retain their original pricing.
+    if ($this->order_no || $this->submitted_at) {
+      return [
+        'rate' => $this->requiresDelivery() ? null : (float) config('checkout.non_delivery_commission_percentage', 5),
+        'addup' => (bool) ($this->partner_id || $this->relationLoaded('partner') ? $this->partner?->addup : false),
+        'legacy' => true,
+      ];
+    }
+
+    return $this->currentCommissionPricing();
+  }
+
+  private function currentCommissionPricing(): array
+  {
+    $merchant = $this->partner_id || $this->relationLoaded('partner') ? $this->partner : null;
+    $channel = $this->order_source === self::ORDER_SOURCE_POS
+      ? self::ORDER_SOURCE_POS
+      : ($this->fulfillment_type ?: self::FULFILLMENT_DELIVERY);
+    $default = in_array($channel, [self::FULFILLMENT_PICKUP, self::FULFILLMENT_DINE_IN], true)
+      ? (float) config('checkout.non_delivery_commission_percentage', 5)
+      : null;
+    $rate = $merchant?->pahatud_comm_discount ? null : ($merchant?->commission_rates[$channel] ?? $default);
+
+    return ['rate' => $rate === null ? null : (float) $rate, 'addup' => (bool) $merchant?->addup, 'legacy' => false];
   }
 
   public function isEmpty(): bool

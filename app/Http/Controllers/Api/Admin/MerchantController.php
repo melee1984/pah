@@ -11,6 +11,7 @@ use App\Mail\MerchantResetMail;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use App\RestaurantEnrollmentDocument;
+use App\Services\AdminCityScope;
 
 use Carbon\Carbon;
 use Str;
@@ -19,6 +20,26 @@ use URL;
 
 class MerchantController extends Controller
 {
+    public function updateCommissionRates(Partners $partner, Request $request, AdminCityScope $cityScope)
+    {
+        abort_unless($request->user()->hasAnyRole(['admin', 'super']), 403);
+        $partner = $cityScope->partners(Partners::query())->findOrFail($partner->id);
+
+        $rules = ['rates' => 'required|array:'.implode(',', Partners::COMMISSION_CHANNELS)];
+        foreach (Partners::COMMISSION_CHANNELS as $channel) {
+            $rules["rates.$channel"] = 'present|nullable|numeric|between:0,100|decimal:0,2';
+        }
+
+        $rates = $request->validate($rules)['rates'];
+        $partner->commission_rates = array_map(
+            fn ($rate) => $rate === null ? null : (float) $rate,
+            $rates,
+        );
+        $partner->save();
+
+        return response()->json(['rates' => $partner->commission_rates]);
+    }
+
     public function updateOnlineStatus(Partners $partner, Request $request) {
 
 		  $data['message'] = "Unable to process your request. Please refresh your page and again.";

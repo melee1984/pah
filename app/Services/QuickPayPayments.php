@@ -123,6 +123,7 @@ class QuickPayPayments
             'guest_dining_table_id' => $cart->dining_table_id,
             'guest_snapshot' => [
                 'customer' => array_intersect_key($input, array_flip(['full_name', 'mobile', 'email', 'payment_method_id'])),
+                'commission_pricing' => $cart->commissionPricing(),
                 'amounts' => $amounts,
                 'items' => $this->room->items($cart),
             ],

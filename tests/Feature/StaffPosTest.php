@@ -471,6 +471,34 @@ class StaffPosTest extends TestCase
         }
     }
 
+    public function test_admin_can_set_pos_rate_and_placed_order_keeps_it(): void
+    {
+        config(['checkout.convenience_fee_rate' => 0]);
+        DB::table('partners')->where('id', 1)->update(['addup' => true]);
+        \Spatie\Permission\Models\Role::findOrCreate('admin', 'web');
+        $admin = \App\User::forceCreate([
+            'name' => 'Admin', 'email' => 'rates-admin@dining.test', 'password' => bcrypt('fixture'),
+        ]);
+        $admin->assignRole('admin');
+
+        $url = '/api/data/merchant/1/commission-rates';
+        $rates = ['delivery' => 15, 'pickup' => 5, 'dine_in' => 7, 'pos' => 15];
+        $this->actingAs($admin)->putJson($url, ['rates' => $rates])->assertOk();
+
+        $input = $this->input();
+        $quote = $this->actingAs($this->accounts['cashier'])
+            ->postJson('/merchant/staff/pos/quote', $input)->assertOk();
+        $quote->assertJsonPath('totals.total_comm', 5700)->assertJsonPath('totals.discount', 0);
+        $orderId = $this->postJson('/merchant/staff/orders', $input)->assertCreated()->json('order_id');
+
+        $this->actingAs($admin)->putJson($url, ['rates' => array_replace($rates, ['pos' => 0])])->assertOk();
+        $order = Orders::findOrFail($orderId);
+        $this->assertSame('57.00', $order->cart->cartItemSummary()['total_comm']);
+        $this->assertSame(5700, $order->billRound->amounts['total_comm']);
+        $this->actingAs($this->accounts['cashier'])->postJson('/merchant/staff/pos/quote', $input)
+            ->assertOk()->assertJsonPath('totals.total_comm', 0);
+    }
+
     public function test_pos_quote_enforces_role_branch_menu_and_modifier_permissions(): void
     {
         $this->actingAs($this->accounts['kitchen'])->postJson('/merchant/staff/pos/quote', $this->input())->assertForbidden();

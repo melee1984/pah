@@ -33,7 +33,7 @@ class StaffPos
     {
         abort_unless(in_array($input['fulfillment_type'], [Cart::FULFILLMENT_DINE_IN, Cart::FULFILLMENT_PICKUP], true), 422, 'The cashier POS accepts dine-in and takeaway orders only.');
         $cart = new Cart([
-            'partner_id' => $merchant->id, 'fulfillment_type' => $input['fulfillment_type'],
+            'partner_id' => $merchant->id, 'fulfillment_type' => $input['fulfillment_type'], 'order_source' => Cart::ORDER_SOURCE_POS,
             'delivery_fee' => $input['fulfillment_type'] === Cart::FULFILLMENT_DELIVERY ? ($input['delivery_fee'] ?? 0) : 0,
         ]);
         $cart->setRelation('partner', $merchant);

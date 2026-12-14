@@ -297,6 +297,8 @@ class DashboardController extends Controller
                 'is_pre_order' => (bool) $merchant->is_pre_order,
                 'pahatud_comm_discount' => (bool) $merchant->pahatud_comm_discount,
                 'addup' => (bool) $merchant->addup,
+                'commission_rates' => $merchant->commission_rates,
+                'default_non_delivery_rate' => config('checkout.non_delivery_commission_percentage', 5),
             ],
             'requiresReview' => $merchant->requiresEnrollmentReview(),
             'canManageAccountControls' => $request->user()->hasAnyRole(['admin', 'super']),

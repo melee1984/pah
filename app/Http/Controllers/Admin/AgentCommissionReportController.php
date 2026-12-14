@@ -72,7 +72,7 @@ class AgentCommissionReportController extends Controller
                 'agent:id,name,email',
                 'restaurant:id,restaurant_name,agent_id,percentage',
                 'order:id,cart_id',
-                'order.cart:id,order_no,fulfillment_type',
+                'order.cart',
                 'order.cart.details:id,cart_id,qty,price,variance_total,price_comm_total,variance_total_comm_total',
             ])
             ->latest('qualified_at')
@@ -83,7 +83,7 @@ class AgentCommissionReportController extends Controller
         $commissions->getCollection()->each(function (AgentCommission $commission) {
             $cart = $commission->order?->cart;
 
-            if (! $cart || $cart->details->isEmpty()) {
+            if (! $cart || $cart->commission_pricing !== null || $cart->details->isEmpty()) {
                 return;
             }
 
@@ -128,7 +128,7 @@ class AgentCommissionReportController extends Controller
             ->leftJoin('cart_details as report_items', 'report_items.cart_id', '=', 'report_orders.cart_id')
             ->selectRaw('agent_commissions.id')
             ->selectRaw(
-                'CASE WHEN COUNT(report_items.id) > 0'
+                'CASE WHEN MAX(CASE WHEN report_carts.commission_pricing IS NULL THEN 0 ELSE 1 END) = 0 AND COUNT(report_items.id) > 0'
                 .' THEN ROUND(CASE WHEN report_carts.fulfillment_type IN (?, ?)'
                 .' THEN COALESCE(SUM(report_items.qty * (report_items.price + report_items.variance_total)), 0) * ? / 100'
                 .' ELSE COALESCE(SUM(report_items.qty * (report_items.price_comm_total + report_items.variance_total_comm_total)), 0) END'

@@ -9,6 +9,7 @@ use App\Model\Orders\OrderProcess;
 use App\Model\Orders\Orders;
 use App\QuickPayCheckout;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class QrOrderSubmission
 {
@@ -26,6 +27,10 @@ class QrOrderSubmission
         $cart->distance_rate = 0;
         $cart->order_no = $cart->generateOrderNo();
         $cart->active = true;
+        if ($checkout && Schema::hasColumn('cart', 'commission_pricing')) {
+            // Older pending checkouts used legacy pricing when the payment amount was reserved.
+            $cart->commission_pricing = $checkout->guest_snapshot['commission_pricing'] ?? $cart->commissionPricing();
+        }
         $cart->save();
 
         $order = new Orders([

@@ -24,6 +24,20 @@
       </div>
       <div class="merchant-settings-note" :class="{ enabled: merchant.qr_ordering_enabled }"><i class="fas" :class="merchant.qr_ordering_enabled ? 'fa-check-circle' : 'fa-lock'"></i><span>{{ merchant.qr_ordering_enabled ? 'QR ordering tools are available to this merchant.' : 'QR codes, Kitchen Display, and Cashier Dashboard are unavailable until QR ordering is enabled.' }}</span></div>
     </section>
+
+    <section v-if="canManageAccountControls" class="card admin-card merchant-settings-card">
+      <div class="admin-card-header">
+        <div><h2>Commission rates</h2><p>Set the percentage for each order channel. Leave a rate blank to use its default. Changes apply to new orders.</p></div>
+      </div>
+      <form class="merchant-commission-form" @submit.prevent="saveCommissionRates">
+        <p v-for="channel in commissionChannels" :key="channel.key">
+          <label :for="'commission-' + channel.key">{{ channel.label }} (%)</label>
+          <input :id="'commission-' + channel.key" v-model="commissionRates[channel.key]" class="form-control"
+                 type="number" min="0" max="100" step="0.01" :placeholder="channel.defaultLabel" :disabled="isBusy('rates')">
+        </p>
+        <button class="btn admin-btn-primary" type="submit" :disabled="isBusy('rates')">{{ isBusy('rates') ? 'Saving…' : 'Save commission rates' }}</button>
+      </form>
+    </section>
   </div>
 </template>
 
@@ -57,15 +71,48 @@ export default {
   data() {
     return {
       merchant: { ...this.initialMerchant },
+      commissionRates: {
+        delivery: null,
+        pickup: null,
+        dine_in: null,
+        pos: null,
+        ...this.initialMerchant.commission_rates,
+      },
       busy: {},
     };
   },
   computed: {
+    commissionChannels() {
+      const defaultRate = this.merchant.default_non_delivery_rate + '%';
+      return [
+        { key: 'delivery', label: 'Delivery', defaultLabel: 'Menu commission' },
+        { key: 'pickup', label: 'Online pickup', defaultLabel: defaultRate },
+        { key: 'dine_in', label: 'Online / QR dine-in', defaultLabel: defaultRate },
+        { key: 'pos', label: 'POS', defaultLabel: 'Menu commission' },
+      ];
+    },
     accountControlsLocked() {
       return this.requiresReview && !this.canManageAccountControls;
     },
   },
   methods: {
+    async saveCommissionRates() {
+      if (this.isBusy('rates')) return;
+      this.$set(this.busy, 'rates', true);
+
+      try {
+        const rates = Object.fromEntries(Object.entries(this.commissionRates).map(([channel, value]) => [
+          channel, value === '' ? null : value,
+        ]));
+        const response = await axios.put(`/api/data/merchant/${this.merchant.id}/commission-rates?api_token=${api_token}`, { rates });
+        this.commissionRates = response.data.rates;
+        toastr.success('Commission rates saved.');
+      } catch (error) {
+        toastr.error(error.response?.data?.message || 'Unable to save commission rates.');
+      } finally {
+        this.$delete(this.busy, 'rates');
+      }
+    },
     toggleSetting(field, endpoint) {
       if (this.isBusy(field)) return;
       const previous = this.merchant[field];
@@ -99,6 +146,7 @@ export default {
 .merchant-settings-card { margin: 0; overflow: hidden; }
 .merchant-settings-card .admin-card-header h2 { font-size: 20px; margin: 3px 0; }
 .merchant-settings-list { display: grid; }
+.merchant-commission-form { padding: 18px 22px; }
 .merchant-setting-row { align-items: center; border-top: 1px solid #f0ece8; display: flex; gap: 24px; justify-content: space-between; min-height: 92px; padding: 18px 22px; }
 .merchant-setting-row strong { color: #252b2e; display: block; font-size: 14px; }
 .merchant-setting-row p { color: #777f83; font-size: 11px; line-height: 1.5; margin: 4px 0 0; max-width: 480px; }

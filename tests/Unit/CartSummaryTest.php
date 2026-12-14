@@ -33,8 +33,8 @@ class CartSummaryTest extends TestCase
 
         $this->assertSame('11.00', $summary['convenience_fee']);
         $this->assertSame('1.32', $summary['vat_amount']);
-        $this->assertSame('262.32', $summary['total']);
-        $this->assertSame(262.32, $cart->cartItemTotal());
+        $this->assertSame('259.68', $summary['total']);
+        $this->assertSame(259.68, $cart->cartItemTotal());
     }
 
     public function test_empty_cart_does_not_apply_checkout_charges(): void
@@ -110,10 +110,38 @@ class CartSummaryTest extends TestCase
 
             $amounts = $cart->cartItemAmounts();
 
-            $this->assertSame(115.0, $amounts['sub_total']);
-            $this->assertSame(10.0, $amounts['discount']);
-            $this->assertSame(10.0, $amounts['fulfillment_discount']);
+            $this->assertSame(105.0, $amounts['sub_total']);
+            $this->assertSame(0.0, $amounts['discount']);
+            $this->assertSame(0, $amounts['fulfillment_discount']);
             $this->assertSame(5.0, $amounts['total_comm']);
         }
+    }
+
+    public function test_pos_commission_and_coupon_are_calculated_separately(): void
+    {
+        config(['checkout.convenience_fee_rate' => 0]);
+        $merchant = new \App\Partners(['addup' => true]);
+        $merchant->commission_rates = ['pos' => 15, 'dine_in' => 5];
+        $cart = new Cart([
+            'order_source' => Cart::ORDER_SOURCE_POS,
+            'fulfillment_type' => Cart::FULFILLMENT_DINE_IN,
+            'discount_amount' => 10,
+        ]);
+        $cart->setRelation('partner', $merchant);
+        $cart->setRelation('details', new Collection([
+            new CartItem([
+                'qty' => 1,
+                'price' => 115,
+                'variance_total' => 172.50,
+                'price_comm_total' => 15,
+                'variance_total_comm_total' => 22.50,
+            ]),
+        ]));
+
+        $summary = $cart->cartItemSummary();
+        $this->assertSame('287.50', $summary['sub_total']);
+        $this->assertSame('37.50', $summary['total_comm']);
+        $this->assertSame('10.00', $summary['discount']);
+        $this->assertSame('277.50', $summary['total']);
     }
 }

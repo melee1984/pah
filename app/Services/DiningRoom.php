@@ -88,7 +88,7 @@ class DiningRoom
 
     public function items(Cart $cart): array
     {
-        return $cart->details->map(function ($item) {
+        return $cart->details->map(function ($item) use ($cart) {
             $variants = $item->variance_content;
             if (is_string($variants)) {
                 $variants = json_decode($variants, true) ?? @unserialize($variants, ['allowed_classes' => false]);
@@ -105,7 +105,7 @@ class DiningRoom
             return [
                 'name' => $item->item?->title ?? 'Unavailable menu item',
                 'qty' => (int) $item->qty,
-                'unit_price' => (int) round(((float) $item->price + (float) $item->variance_total) * 100),
+                'unit_price' => (int) round($cart->unitPrice($item) * 100),
                 'note' => $item->instruction,
                 'variants' => implode(', ', $names),
                 'variant_options' => $names,

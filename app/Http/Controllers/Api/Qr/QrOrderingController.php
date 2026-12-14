@@ -593,7 +593,7 @@ class QrOrderingController extends Controller
                 'full_name' => $cart->fullname,
                 'mobile' => $cart->mobile,
             ] : null,
-            'items' => $cart->details->map(function (CartItem $item) {
+            'items' => $cart->details->map(function (CartItem $item) use ($cart) {
                 $variants = $item->variance_content
                     ? unserialize($item->variance_content, ['allowed_classes' => false])
                     : [];
@@ -604,7 +604,7 @@ class QrOrderingController extends Controller
                     'title' => $item->item?->title ?? 'Menu item',
                     'quantity' => (int) $item->qty,
                     'unit_price' => number_format(
-                        (float) $item->price + (float) $item->variance_total,
+                        $cart->unitPrice($item),
                         2,
                         '.',
                         ''

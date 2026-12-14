@@ -135,6 +135,7 @@ Route::group(['middleware' => ['api', 'web']], function () {
         Route::post('data/merchant/{partner:id}/verify/submit', [AdminMerchantController::class, 'verify']);
         Route::post('data/merchant/{partner:id}/preorder/submit', [AdminMerchantController::class, 'preorder']);
         Route::post('data/merchant/{partner:id}/coomrate/submit', [AdminMerchantController::class, 'coomrate']);
+        Route::put('data/merchant/{partner:id}/commission-rates', [AdminMerchantController::class, 'updateCommissionRates']);
         Route::post('data/merchant/{partner:id}/addup/submit', [AdminMerchantController::class, 'addup']);
         Route::post('data/merchant/{partner:id}/qr-ordering/submit', [AdminMerchantController::class, 'qrOrdering']);
         Route::post('data/merchant/{partner:id}/password/submit', [AdminMerchantController::class, 'passwordSend']);

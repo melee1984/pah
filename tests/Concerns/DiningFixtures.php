@@ -39,6 +39,7 @@ trait DiningFixtures
             $table->boolean('addup')->default(false);
             $table->decimal('pahatud_discount', 8, 2)->nullable();
             $table->decimal('pahatud_comm_discount', 8, 2)->nullable();
+            $table->json('commission_rates')->nullable();
             $table->timestamps();
         });
 
@@ -134,6 +135,7 @@ trait DiningFixtures
             $table->string('mobile')->nullable();
             $table->string('email')->nullable();
             $table->string('order_no')->nullable();
+            $table->json('commission_pricing')->nullable();
             $table->text('notes')->nullable();
             $table->string('pos_request_hash', 64)->nullable();
             $table->boolean('active')->default(false);

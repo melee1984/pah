@@ -20,6 +20,8 @@ class Partners extends Model
         'delivery' => 'Delivery',
     ];
 
+    public const COMMISSION_CHANNELS = ['delivery', 'pickup', 'dine_in', 'pos'];
+
     protected $fillable = array(
                                 'user_id',
                                 'restaurant_name',
@@ -70,6 +72,7 @@ class Partners extends Model
         'sms_verified' => 'datetime',
         'services' => 'array',
         'percentage' => 'decimal:2',
+        'commission_rates' => 'array',
         'qr_ordering_enabled' => 'boolean',
         'recruitment_reviewed_at' => 'datetime',
         'recruitment_submitted_at' => 'datetime',

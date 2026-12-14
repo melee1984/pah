@@ -110,7 +110,8 @@ class AgentCommissionService
             ->selectRaw('COALESCE(SUM(qty * discount_amount), 0) as item_discount')
             ->first();
 
-        $subtotal = round((float) $items->subtotal, 2);
+        $amounts = $order->cart->cartItemAmounts();
+        $subtotal = round((float) $amounts['sub_total'], 2);
         $deliveryFee = round((float) $order->cart->delivery_fee, 2);
         $discount = round((float) $order->cart->discount_amount + (float) $items->item_discount, 2);
 
@@ -119,7 +120,7 @@ class AgentCommissionService
             'delivery_fee' => $deliveryFee,
             'discount' => $discount,
             'total' => round($subtotal + $deliveryFee - $discount, 2),
-            'commission' => round((float) $order->cart->cartItemAmounts()['total_comm'], 2),
+            'commission' => round((float) $amounts['total_comm'], 2),
         ];
     }
 

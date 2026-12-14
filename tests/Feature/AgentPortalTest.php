@@ -99,6 +99,7 @@ class AgentPortalTest extends TestCase
         });
 
         Schema::create('cart', function (Blueprint $table) {
+            $table->json('commission_pricing')->nullable();
             $table->id();
             $table->unsignedBigInteger('partner_id');
             $table->string('order_no')->nullable();
@@ -423,7 +424,7 @@ class AgentPortalTest extends TestCase
     {
         $agent = $this->agent('commission-report@example.com');
         $restaurant = $this->restaurant($agent, 'Commission Report Restaurant', 'commission-restaurant@example.com');
-        $cart = Cart::query()->forceCreate([
+        $cart = Cart::query()->forceCreateQuietly([
             'partner_id' => $restaurant->id,
             'order_no' => 'PAH-AGENT-0042',
             'fulfillment_type' => Cart::FULFILLMENT_DELIVERY,
