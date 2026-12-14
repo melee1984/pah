@@ -243,7 +243,7 @@ class OrderController extends Controller
     }
 
     public function orderSummary() {
-        $orders = Orders::with(['cart.details', 'status'])
+        $orders = Orders::with(['cart.details', 'status', 'statementItem'])
             ->wherePartnerId(Auth::User()->merchant->id)
             ->whereNotNull('submitted_at')
             ->latest('submitted_at')
@@ -276,8 +276,11 @@ class OrderController extends Controller
             return ['label' => $date->format('D'), 'sales' => $sales];
         })->values();
 
-        $grossRevenue = (float) $completed->sum('dashboard_total');
-        $commission = (float) $completed->sum('dashboard_commission');
+        // Once an order is assigned to an SOA it belongs in the statement
+        // history, not in the merchant's live, still-to-be-stated balance.
+        $awaitingStatement = $completed->whereNull('statementItem');
+        $grossRevenue = (float) $awaitingStatement->sum('dashboard_total');
+        $commission = (float) $awaitingStatement->sum('dashboard_commission');
         $data['record'] = [
             'pendingOrder' => $orders->whereBetween('order_status_id', [1, 6])->count(),
             'completed' => $completed->count(),
@@ -289,6 +292,7 @@ class OrderController extends Controller
             'grossRevenue' => $grossRevenue,
             'commission' => $commission,
             'netRevenue' => $grossRevenue - $commission,
+            'awaitingStatementOrders' => $awaitingStatement->count(),
             'averageOrder' => $completed->count() ? $completed->avg('dashboard_total') : 0,
             'completionRate' => $orders->count() ? ($completed->count() / $orders->count()) * 100 : 0,
             'salesTrend' => $salesTrend,

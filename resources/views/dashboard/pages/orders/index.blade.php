@@ -1,4 +1,4 @@
-@extends('dashboard.template.main')
+@extends('dashboard.template.main2')
 
 @section('content')
 <div class="content-wrapper admin-content-wrapper">

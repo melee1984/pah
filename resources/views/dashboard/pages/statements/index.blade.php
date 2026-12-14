@@ -1,9 +1,9 @@
-@extends('dashboard.template.main')
+@extends('dashboard.template.main2')
 
 @section('content')
 <div class="content-wrapper admin-content-wrapper">
     <section class="content-header">
-        <div class="container-fluid"><div class="admin-page-heading"><div><span class="admin-eyebrow">Merchant billing</span><h1>Statements of account</h1><p>Find completed orders and issue an immutable statement to one merchant.</p></div></div></div>
+        <div class="container-fluid"><div class="admin-page-heading"><div><span class="admin-eyebrow">Merchant billing</span><h1>Merchant statements of account</h1><p>Collect completed orders into reviewable drafts, then publish a permanent SOA to the merchant.</p></div></div></div>
     </section>
 
     <section class="content"><div class="container-fluid statement-page">

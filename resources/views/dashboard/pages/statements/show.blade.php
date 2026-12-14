@@ -1,4 +1,4 @@
-@extends('dashboard.template.main')
+@extends('dashboard.template.main2')
 @section('content')
 <div class="content-wrapper admin-content-wrapper"><section class="content-header"><div class="container-fluid"><div class="admin-page-heading"><div><span class="admin-eyebrow">Merchant billing</span><h1>{{ $statement->reference }}</h1><p>{{ $statement->isPublished() ? 'Published and permanently locked' : 'Private draft awaiting publication' }} for {{ $statement->partner?->restaurant_name }}.</p></div><a class="btn admin-btn-secondary" href="{{ route('dashboard.statements.index') }}"><i class="fas fa-arrow-left mr-1"></i>All statements</a></div></div></section><section class="content"><div class="container-fluid">
 @if(session('success'))<div class="alert alert-success">{{ session('success') }}</div>@endif

@@ -12,6 +12,7 @@
         'data/dashboard/agents*',
         'data/dashboard/users*',
         'data/dashboard/riders*',
+        'data/dashboard/rider-wallets*',
         'data/dashboard/available-riders*'
     );
     $reportingOpen = Request::is('data/dashboard/report*');
@@ -41,7 +42,7 @@
         <a href="#" class="nav-link {{ $marketplaceOpen ? 'active' : '' }}"><i class="nav-icon fas fa-store"></i><p>Marketplace<i class="right fas fa-angle-left"></i></p></a>
         <ul class="nav nav-treeview">
             <li class="nav-item"><a href="{{ route('dashboard.orders') }}" class="nav-link {{ Request::is('data/dashboard/orders*') ? 'active' : '' }}"><i class="nav-icon fas fa-shopping-bag"></i><p>Orders</p></a></li>
-            <li class="nav-item"><a href="{{ route('dashboard.bookings') }}" class="nav-link {{ Request::is('data/dashboard/bookings*') || Request::is('data/dashboard/booking*') ? 'active' : '' }}"><i class="nav-icon fas fa-route"></i><p>Bookings</p></a></li>
+            <li class="nav-item"><a href="{{ route('dashboard.bookings') }}" class="nav-link {{ Request::is('data/dashboard/bookings*') || Request::is('data/dashboard/booking*') ? 'active' : '' }}"><i class="nav-icon fas fa-route"></i><p>Deliveries</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.merchant') }}" class="nav-link {{ Request::is('data/dashboard/merchant*') ? 'active' : '' }}"><i class="nav-icon fas fa-store-alt"></i><p>Merchant partners</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.promotions.index') }}" class="nav-link {{ Request::is('data/dashboard/promotions*') ? 'active' : '' }}"><i class="nav-icon fas fa-bullhorn"></i><p>Promotions</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.coupons.index') }}" class="nav-link {{ Request::is('data/dashboard/coupons*') ? 'active' : '' }}"><i class="nav-icon fas fa-ticket-alt"></i><p>Discount coupons</p></a></li>
@@ -56,6 +57,7 @@
             <li class="nav-item"><a href="{{ route('dashboard.user') }}" class="nav-link {{ Request::is('data/dashboard/users*') ? 'active' : '' }}"><i class="nav-icon fas fa-user-friends"></i><p>Members</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.rider') }}" class="nav-link {{ Request::is('data/dashboard/riders*') ? 'active' : '' }}"><i class="nav-icon fas fa-motorcycle"></i><p>Riders</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.riders.available') }}" class="nav-link {{ Request::is('data/dashboard/available-riders*') ? 'active' : '' }}"><i class="nav-icon fas fa-broadcast-tower"></i><p>Available riders</p></a></li>
+            <li class="nav-item"><a href="{{ route('dashboard.rider-wallets') }}" class="nav-link {{ Request::is('data/dashboard/rider-wallets*') ? 'active' : '' }}"><i class="nav-icon fas fa-wallet"></i><p>Rider wallets</p></a></li>
         </ul>
     </li>
 
@@ -63,7 +65,7 @@
         <a href="#" class="nav-link {{ $reportingOpen ? 'active' : '' }}"><i class="nav-icon fas fa-chart-bar"></i><p>Reports<i class="right fas fa-angle-left"></i></p></a>
         <ul class="nav nav-treeview">
             <li class="nav-item"><a href="{{ route('dashboard.report.orders') }}" class="nav-link {{ Request::is('data/dashboard/report/orders*') ? 'active' : '' }}"><i class="nav-icon fas fa-file-invoice"></i><p>Order reports</p></a></li>
-            <li class="nav-item"><a href="{{ route('dashboard.report.bookings') }}" class="nav-link {{ Request::is('data/dashboard/report/bookings*') ? 'active' : '' }}"><i class="nav-icon fas fa-clipboard-list"></i><p>Booking reports</p></a></li>
+            <li class="nav-item"><a href="{{ route('dashboard.report.bookings') }}" class="nav-link {{ Request::is('data/dashboard/report/bookings*') ? 'active' : '' }}"><i class="nav-icon fas fa-clipboard-list"></i><p>Delivery reports</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.report.riders') }}" class="nav-link {{ Request::is('data/dashboard/report/riders*') ? 'active' : '' }}"><i class="nav-icon fas fa-coins"></i><p>Rider commissions</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.report.agents') }}" class="nav-link {{ Request::is('data/dashboard/report/agent*') ? 'active' : '' }}"><i class="nav-icon fas fa-hand-holding-usd"></i><p>Agent commissions</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.report.favorites') }}" class="nav-link {{ Request::is('data/dashboard/report/favorites*') ? 'active' : '' }}"><i class="nav-icon fas fa-heart"></i><p>Merchant favorites</p></a></li>
@@ -74,7 +76,7 @@
     <li class="nav-item has-treeview {{ $billingOpen ? 'menu-open' : '' }}">
         <a href="#" class="nav-link {{ $billingOpen ? 'active' : '' }}"><i class="nav-icon fas fa-file-invoice-dollar"></i><p>Billing<i class="right fas fa-angle-left"></i></p></a>
         <ul class="nav nav-treeview">
-            <li class="nav-item"><a href="{{ route('dashboard.statements.index') }}" class="nav-link {{ Request::is('data/dashboard/statements*') ? 'active' : '' }}"><i class="nav-icon fas fa-file-invoice-dollar"></i><p>Statements of account</p></a></li>
+            <li class="nav-item"><a href="{{ route('dashboard.statements.index') }}" class="nav-link {{ Request::is('data/dashboard/statements*') ? 'active' : '' }}"><i class="nav-icon fas fa-file-invoice-dollar"></i><p>Merchant SOA</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.agent-statements.index') }}" class="nav-link {{ Request::is('data/dashboard/agent-statements*') ? 'active' : '' }}"><i class="nav-icon fas fa-receipt"></i><p>Agent statements</p></a></li>
         </ul>
     </li>

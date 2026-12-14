@@ -2,7 +2,7 @@
   <div>
      <div class="card admin-card dashboard-data-card">
       <div class="admin-card-header">
-        <div><h2>Job orders</h2><p>Review bookings, delivery fees, status, and rider assignments.</p></div>
+        <div><h2>Delivery requests</h2><p>Review pickup details, fees, status, and rider assignments.</p></div>
         <span class="dashboard-reload-chip"><i class="fas fa-sync-alt"></i> Refresh in {{ timerInterval }}s</span>
       </div>
 
@@ -14,8 +14,8 @@
               <table class="table dashboard-data-table dashboard-bookings-table">
                 <thead>
                   <tr>
-                    <th>Date/Time</th>
-                    <th>Booking Details</th>
+                    <th>Delivery</th>
+                    <th>Pickup schedule</th>
                     <th>COD</th>
                     <th nowrap="">Duration</th>
                     <th>Delivery Fee</th>
@@ -46,7 +46,7 @@
                     <td width="10%" v-if="booking.status">
                         <span v-if="booking.status.id!=4">
                           <select class="form-control" v-model="booking.rider_id" style="font-size:12px;" @change="updateRider($event,booking.id)">
-                            <option value="null">Select Rider</option>
+                            <option :value="null">Select rider</option>
                             <option v-for="rider in riders" :value="rider.id">{{ rider.name }}</option>
                           </select>
                         </span>
@@ -68,7 +68,7 @@
         <div class="modal-dialog modal-lg" role="document">
           <div class="modal-content modal-lg">
             <div class="modal-header">
-              <h5 class="modal-title" id="exampleModalLongTitle">Booking Information</h5>
+              <h5 class="modal-title" id="exampleModalLongTitle">Delivery information</h5>
               <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                 <span aria-hidden="true">&times;</span>
               </button>
@@ -111,9 +111,9 @@
                                     <div class="col-lg-12">
                                         <!-- col-lg-12 start here -->
                                         <div class="invoice-footer mt25">
-                                              <label for="">Booking Status</label>
+                                              <label for="optStatus">Delivery status</label>
                                                <select class="form-control"  id="optStatus" v-if="statuses" v-model="selectedOrder.status_id" @change="updateStatus($event)">
-                                                    <option value="0">Select Status</option>
+                                                    <option value="0">Select status</option>
                                                     <option v-for="status in statuses" :value="status.id">{{ status.title }}</option>
                                               </select>
                                               <br>

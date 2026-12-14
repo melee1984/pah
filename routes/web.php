@@ -244,6 +244,8 @@ Route::middleware('admin')->group(function () {
     Route::get('data/dashboard/available-riders', [RiderManagementController::class, 'available'])
         ->name('dashboard.riders.available');
     Route::get('data/dashboard/riders', [RiderManagementController::class, 'index'])->name('dashboard.rider');
+    Route::get('data/dashboard/rider-wallets', [RiderManagementController::class, 'wallets'])
+        ->name('dashboard.rider-wallets');
     Route::get('data/dashboard/riders/{rider}', [RiderManagementController::class, 'show'])->name('dashboard.riders.show');
     Route::get('data/dashboard/rider-applications/{application}/documents/{document}', [RiderManagementController::class, 'applicationDocument'])
         ->name('dashboard.rider-applications.documents.show');

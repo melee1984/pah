@@ -280,6 +280,7 @@ body.pahatud-admin {
 .dashboard-finance-strip > div:last-child { border-right: 0; }
 .dashboard-finance-strip small { color: #aeb4b6; display: block; font-size: 9px; font-weight: 800; letter-spacing: .4px; margin-bottom: 4px; text-transform: uppercase; }
 .dashboard-finance-strip strong { font-family: 'Manrope', sans-serif; font-size: 17px; }
+.dashboard-finance-strip em { color: #aeb4b6; display: block; font-size: 11px; font-style: normal; margin-top: 3px; }
 .dashboard-merchant-row { align-items: center; border-bottom: 1px solid #f1ede9; display: grid; gap: 12px; grid-template-columns: 30px 1fr auto; min-height: 60px; }
 .dashboard-rank { align-items: center; background: #fff0ee; border-radius: 8px; color: var(--admin-red); display: flex; font-size: 10px; font-weight: 800; height: 29px; justify-content: center; width: 29px; }
 .dashboard-merchant-row > div strong { display: block; font-size: 11px; }
@@ -926,3 +927,13 @@ a.dashboard-availability-row:hover { color: var(--admin-ink); text-decoration: n
 .blog-publish-actions p { align-items: center; display: flex; justify-content: space-between; }
 @media (max-width: 991px) { .blog-editor-layout { grid-template-columns: 1fr; } .blog-editor-sidebar { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); } .blog-editor-sidebar .admin-card { margin: 0; } .blog-editor-sidebar .admin-card:last-child { grid-column: 1 / -1; } }
 @media (max-width: 575px) { .blog-editor-sidebar { display: block; } .blog-editor-sidebar .admin-card { margin-bottom: 16px; } .blog-slug-field { align-items: stretch; flex-direction: column; } .blog-slug-field > span { padding: 9px 12px 0; } }
+
+/* Rider wallet operations */
+.rider-wallet-page .admin-stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wallet-balance-table { min-width: 980px; }
+.wallet-activity-table { min-width: 960px; }
+.wallet-change { font-weight: 800; white-space: nowrap; }
+.wallet-change.is-credit { color: #178052; }
+.wallet-change.is-debit { color: #b53d38; }
+@media (max-width: 991px) { .rider-wallet-page .admin-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 575px) { .rider-wallet-page .admin-stat-grid { grid-template-columns: 1fr; } }

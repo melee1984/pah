@@ -1,10 +1,10 @@
 <template>
   <div class="merchant-sales-report">
     <div class="admin-stat-grid merchant-sales-stats">
-      <article class="admin-stat-card admin-stat-card-red"><span class="admin-stat-icon"><i class="fas fa-coins"></i></span><div><small>Gross completed sales</small><strong>{{ money(summary.total) }}</strong><em>{{ orderCountLabel }}</em></div></article>
-      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-receipt"></i></span><div><small>Completed orders</small><strong>{{ orders.length }}</strong><em>{{ integer(summary.qty) }} items sold</em></div></article>
+      <article class="admin-stat-card admin-stat-card-red"><span class="admin-stat-icon"><i class="fas fa-wallet"></i></span><div><small>Earnings</small><strong>{{ money(summary.total_net) }}</strong><em>Order value without commission</em></div></article>
       <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-percentage"></i></span><div><small>Commission</small><strong>{{ money(summary.total_comm) }}</strong><em>Platform commission</em></div></article>
-      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-wallet"></i></span><div><small>Net earnings</small><strong>{{ money(summary.total_net) }}</strong><em>After commission</em></div></article>
+      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-coins"></i></span><div><small>Total gross</small><strong>{{ money(summary.total) }}</strong><em>Earnings plus commission</em></div></article>
+      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-receipt"></i></span><div><small>Completed orders</small><strong>{{ orders.length }}</strong><em>{{ integer(summary.qty) }} items sold</em></div></article>
     </div>
 
     <div class="card admin-card merchant-sales-filter-card">
@@ -35,7 +35,7 @@
       <div v-if="isLoading" class="dashboard-loading"><i class="fas fa-circle-notch fa-spin"></i>Loading completed sales…</div>
       <div v-else class="card-body table-responsive p-0">
         <table class="table dashboard-data-table merchant-sales-table">
-          <thead><tr><th>Completed</th><th>Order</th><th>Order option</th><th>Items</th><th>Subtotal</th><th>Convenience fee</th><th>VAT</th><th>Delivery fee</th><th>Discount</th><th>Gross total</th><th>Commission</th><th>Net earnings</th><th>Rider</th><th>Status</th></tr></thead>
+          <thead><tr><th>Completed</th><th>Order</th><th>Order option</th><th>Items</th><th>Subtotal</th><th>Convenience fee</th><th>VAT</th><th>Delivery fee</th><th>Discount</th><th>Earnings</th><th>Commission</th><th>Total gross</th><th>Rider</th><th>Status</th></tr></thead>
           <tbody>
             <tr v-if="orders.length === 0"><td colspan="14" class="dashboard-table-empty">No completed sales were found for this period.</td></tr>
             <tr v-for="order in orders" :key="order.id">
@@ -48,15 +48,15 @@
               <td><span class="dashboard-money">{{ money(order.summary.vat_amount) }}</span></td>
               <td><span v-if="fulfillmentTypeFor(order) === 'delivery'" class="dashboard-money">{{ money(order.summary.delivery_fee) }}</span><span v-else class="text-muted">—</span></td>
               <td><span class="merchant-sales-discount">{{ number(order.summary.discount) > 0 ? money(order.summary.discount) : '—' }}</span></td>
-              <td><span class="dashboard-money">{{ money(order.summary.total) }}</span></td>
-              <td><span class="merchant-sales-commission">{{ money(order.summary.total_comm) }}</span></td>
               <td><strong class="merchant-sales-net">{{ money(order.summary.net) }}</strong></td>
+              <td><span class="merchant-sales-commission">{{ money(order.summary.total_comm) }}</span></td>
+              <td><span class="dashboard-money">{{ money(order.summary.total) }}</span></td>
               <td><template v-if="fulfillmentTypeFor(order) === 'delivery'"><strong v-if="order.rider">{{ order.rider.name }}</strong><span v-else class="text-muted">Not assigned</span></template><span v-else class="text-muted">Not required</span></td>
               <td><span v-if="order.order_status || order.status" class="dashboard-status-pill is-success"><i class="fas fa-check mr-1"></i>{{ (order.order_status || order.status).title }}</span><span v-else class="text-muted">—</span></td>
             </tr>
           </tbody>
           <tfoot v-if="orders.length">
-            <tr><td colspan="3">Report totals</td><td>{{ integer(summary.qty) }}</td><td>{{ money(summary.sub_total) }}</td><td>{{ money(summary.convenience_fee) }}</td><td>{{ money(summary.vat_amount) }}</td><td>{{ money(summary.fee) }}</td><td>{{ money(summary.discount) }}</td><td>{{ money(summary.total) }}</td><td>{{ money(summary.total_comm) }}</td><td>{{ money(summary.total_net) }}</td><td colspan="2"></td></tr>
+            <tr><td colspan="3">Report totals</td><td>{{ integer(summary.qty) }}</td><td>{{ money(summary.sub_total) }}</td><td>{{ money(summary.convenience_fee) }}</td><td>{{ money(summary.vat_amount) }}</td><td>{{ money(summary.fee) }}</td><td>{{ money(summary.discount) }}</td><td>{{ money(summary.total_net) }}</td><td>{{ money(summary.total_comm) }}</td><td>{{ money(summary.total) }}</td><td colspan="2"></td></tr>
           </tfoot>
         </table>
       </div>
@@ -74,11 +74,6 @@ export default {
       reportTitle: "Today's completed sales",
       fulfillmentType: '',
     };
-  },
-  computed: {
-    orderCountLabel() {
-      return `${this.orders.length} completed ${this.orders.length === 1 ? 'order' : 'orders'}`;
-    },
   },
   mounted() {
     this.searchToday();

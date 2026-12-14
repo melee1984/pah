@@ -116,7 +116,7 @@
 
         <div class="dashboard-destination-grid">
             <a href="{{ route('dashboard.orders') }}" class="dashboard-destination-card"><span><i class="fas fa-shopping-bag"></i></span><div><small>Marketplace operations</small><h3>Manage orders</h3><p>Review incoming, completed, and cancelled orders; assign riders and update statuses.</p></div><i class="fas fa-arrow-right"></i></a>
-            <a href="{{ route('dashboard.bookings') }}" class="dashboard-destination-card"><span><i class="fas fa-route"></i></span><div><small>Delivery operations</small><h3>Manage bookings</h3><p>Monitor job orders, coordinate riders, and keep delivery requests moving.</p></div><i class="fas fa-arrow-right"></i></a>
+            <a href="{{ route('dashboard.bookings') }}" class="dashboard-destination-card"><span><i class="fas fa-route"></i></span><div><small>Delivery operations</small><h3>Manage deliveries</h3><p>Monitor requests, coordinate riders, and keep each delivery moving.</p></div><i class="fas fa-arrow-right"></i></a>
         </div>
     </div></section>
 </div>

@@ -197,9 +197,40 @@ class RiderManagementController extends Controller
                 ->tap(fn ($query) => $this->cityScope->riders($query, 'rider.city'))
                 ->sum('credit_amount'),
         ];
-        $pendingTopUps = DB::table('rider_api_wallet_top_ups as top_ups')
+        return view('dashboard.pages.riders.index', compact('riders', 'applications', 'metrics', 'search', 'view'));
+    }
+
+    public function wallets(Request $request): View
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'rider' => ['nullable', 'integer', 'exists:rider,id'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
+        $selectedRiderId = isset($validated['rider']) ? (int) $validated['rider'] : null;
+        $riderQuery = Rider::query()->with('wallet')->whereNull('archived_at');
+        $this->cityScope->riders($riderQuery);
+        $riders = $riderQuery
+            ->when($selectedRiderId, fn ($query) => $query->whereKey($selectedRiderId))
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($query) use ($search) {
+                    $query->where('name', 'like', "%{$search}%")
+                        ->orWhere('mobile', 'like', "%{$search}%");
+                });
+            })
+            ->orderBy('name')
+            ->paginate(25, ['*'], 'wallets_page')
+            ->withQueryString();
+
+        $walletScope = DB::table('rider_api_wallets as wallets')
+            ->join('rider as riders', 'riders.id', '=', 'wallets.rider_id')
+            ->tap(fn ($query) => $this->cityScope->riders($query, 'riders.city'));
+        $topUpScope = DB::table('rider_api_wallet_top_ups as top_ups')
             ->join('rider as riders', 'riders.id', '=', 'top_ups.rider_id')
-            ->tap(fn ($query) => $this->cityScope->riders($query, 'riders.city'))
+            ->tap(fn ($query) => $this->cityScope->riders($query, 'riders.city'));
+
+        $pendingTopUps = (clone $topUpScope)
             ->where('top_ups.status', 'pending')
             ->select([
                 'top_ups.reference',
@@ -211,11 +242,43 @@ class RiderManagementController extends Controller
                 'top_ups.created_at',
                 'riders.name as rider_name',
             ])
-            ->orderByDesc('top_ups.created_at')
-            ->limit(50)
-            ->get();
+            ->orderBy('top_ups.created_at')
+            ->paginate(20, ['*'], 'top_ups_page')
+            ->withQueryString();
 
-        return view('dashboard.pages.riders.index', compact('riders', 'applications', 'metrics', 'pendingTopUps', 'search', 'view'));
+        $transactions = DB::table('rider_api_wallet_transactions as transactions')
+            ->join('rider as riders', 'riders.id', '=', 'transactions.rider_id')
+            ->tap(fn ($query) => $this->cityScope->riders($query, 'riders.city'))
+            ->when($selectedRiderId, fn ($query) => $query->where('transactions.rider_id', $selectedRiderId))
+            ->select([
+                'transactions.reference',
+                'transactions.type',
+                'transactions.amount_centavos',
+                'transactions.balance_after_centavos',
+                'transactions.description',
+                'transactions.occurred_at',
+                'riders.id as rider_id',
+                'riders.name as rider_name',
+            ])
+            ->orderByDesc('transactions.occurred_at')
+            ->paginate(25, ['*'], 'transactions_page')
+            ->withQueryString();
+
+        $metrics = [
+            'wallets' => (clone $walletScope)->count(),
+            'credits' => (float) (clone $walletScope)->sum('wallets.credit_amount'),
+            'pending_top_ups' => (clone $topUpScope)->where('top_ups.status', 'pending')->count(),
+            'pending_amount' => (int) (clone $topUpScope)->where('top_ups.status', 'pending')->sum('top_ups.amount_centavos'),
+        ];
+
+        return view('dashboard.pages.riders.wallets', compact(
+            'riders',
+            'pendingTopUps',
+            'transactions',
+            'metrics',
+            'search',
+            'selectedRiderId',
+        ));
     }
 
     public function show(Rider $rider): View

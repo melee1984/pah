@@ -30,10 +30,13 @@
     </div>
 
     <div class="dashboard-finance-strip merchant-finance-strip">
-      <div><small>Gross completed revenue</small><strong>{{ money(record.grossRevenue) }}</strong></div>
-      <div><small>Platform commission</small><strong>{{ money(record.commission) }}</strong></div>
-      <div><small>Estimated net revenue</small><strong>{{ money(record.netRevenue) }}</strong></div>
+      <div><small>Total gross awaiting SOA</small><strong>{{ money(record.grossRevenue) }}</strong><em>{{ awaitingStatementLabel }}</em></div>
+      <div><small>Platform commission</small><strong>{{ money(record.commission) }}</strong><em>Included in total gross</em></div>
+      <div><small>Earnings awaiting SOA</small><strong>{{ money(record.netRevenue) }}</strong><em>After commission</em></div>
       <div><small>Average completed order</small><strong>{{ money(record.averageOrder) }}</strong></div>
+    </div>
+    <div class="d-flex justify-content-end mt-3">
+      <a class="btn admin-btn-secondary" href="/merchant/soa"><i class="fas fa-file-invoice-dollar mr-2"></i>View statements of account</a>
     </div>
   </div>
 </template>
@@ -45,11 +48,15 @@ export default {
       record: {
         pendingOrder: 0, completed: 0, cancelled: 0, totalOrders: 0,
         salesToday: 0, salesWeek: 0, salesMonth: 0, grossRevenue: 0, commission: 0,
-        netRevenue: 0, averageOrder: 0, completionRate: 0, salesTrend: [],
+        netRevenue: 0, awaitingStatementOrders: 0, averageOrder: 0, completionRate: 0, salesTrend: [],
       },
     };
   },
   computed: {
+    awaitingStatementLabel() {
+      const count = Number(this.record.awaitingStatementOrders || 0);
+      return `${count.toLocaleString('en-PH')} ${count === 1 ? 'order' : 'orders'} not yet in an SOA`;
+    },
     trendTotal() { return this.record.salesTrend.reduce((total, day) => total + Number(day.sales || 0), 0); },
     trendMax() { return Math.max(1, ...this.record.salesTrend.map(day => Number(day.sales || 0))); },
   },

@@ -7,10 +7,10 @@
             <div class="admin-page-heading">
                 <div>
                     <span class="admin-eyebrow">Rider management</span>
-                    <h1>Rider management</h1>
-                    <p>Review applications, manage rider accounts, and update credit balances.</p>
+                    <h1>Riders</h1>
+                    <p>Review applications, approve access, and manage rider account details.</p>
                 </div>
-                <a class="btn admin-btn-primary" href="{{ route('dashboard.riders.available') }}"><i class="fas fa-broadcast-tower mr-2"></i>View available riders</a>
+                <div class="admin-dashboard-actions"><a class="btn admin-btn-secondary" href="{{ route('dashboard.rider-wallets') }}"><i class="fas fa-wallet mr-2"></i>Wallets</a><a class="btn admin-btn-primary" href="{{ route('dashboard.riders.available') }}"><i class="fas fa-broadcast-tower mr-2"></i>Available riders</a></div>
             </div>
         </div>
     </section>
@@ -126,7 +126,7 @@
                                                     <button class="btn admin-btn-primary btn-sm" type="submit"><i class="fas fa-check mr-1"></i>Approve</button>
                                                 </form>
                                             @endif
-                                            <button class="btn admin-btn-secondary btn-sm" type="button" data-toggle="modal" data-target="#creditModal{{ $rider->id }}"><i class="fas fa-coins mr-1"></i>Update credits</button>
+                                            <a class="btn admin-btn-secondary btn-sm" href="{{ route('dashboard.rider-wallets', ['rider' => $rider->id]) }}"><i class="fas fa-wallet mr-1"></i>Open wallet</a>
                                             @if ($rider->archived_at)
                                                 <form method="POST" action="{{ route('dashboard.riders.restore', $rider) }}">
                                                     @csrf
@@ -149,80 +149,7 @@
                 @endif
             </div>
 
-            <div class="card admin-card mt-4">
-                <div class="admin-card-header">
-                    <div><h2>Pending wallet top-ups</h2><p>Verify the submitted payment proof before adding credits to a rider's wallet.</p></div>
-                    <span class="admin-number-pill">{{ number_format($pendingTopUps->count()) }}</span>
-                </div>
-
-                @if ($pendingTopUps->isEmpty())
-                    <div class="admin-empty-state"><span><i class="fas fa-receipt"></i></span><h3>No top-ups awaiting review</h3><p>New rider top-up requests will appear here.</p></div>
-                @else
-                    <div class="table-responsive">
-                        <table class="table admin-table">
-                            <thead><tr><th>Rider</th><th>Amount</th><th>Payment</th><th>Submitted</th><th>Proof</th><th>Action</th></tr></thead>
-                            <tbody>
-                            @foreach ($pendingTopUps as $topUp)
-                                <tr>
-                                    <td><strong>{{ $topUp->rider_name ?: 'Rider #'.$topUp->rider_id }}</strong><small>Rider #{{ $topUp->rider_id }}</small></td>
-                                    <td><strong class="admin-money">₱{{ number_format($topUp->amount_centavos / 100, 2) }}</strong></td>
-                                    <td><strong>{{ Str::headline($topUp->payment_method) }}</strong><small>{{ $topUp->payment_reference }}</small></td>
-                                    <td>{{ \Carbon\Carbon::parse($topUp->created_at)->format('M d, Y') }}<small>{{ \Carbon\Carbon::parse($topUp->created_at)->format('g:i A') }}</small></td>
-                                    <td><a class="dashboard-inline-link" href="{{ route('dashboard.rider-top-ups.proof', $topUp->reference) }}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>{{ $topUp->proof_original_name }}</a></td>
-                                    <td>
-                                        <form method="POST" action="{{ route('dashboard.rider-top-ups.approve', $topUp->reference) }}">
-                                            @csrf
-                                            <button class="btn admin-btn-primary btn-sm" type="submit"><i class="fas fa-check mr-1"></i>Approve top-up</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                @endif
-            </div>
         </div>
     </section>
 </div>
-
-@foreach ($riders as $rider)
-    <div class="modal fade" id="creditModal{{ $rider->id }}" tabindex="-1" role="dialog" aria-labelledby="creditModalTitle{{ $rider->id }}" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered" role="document">
-            <div class="modal-content admin-modal">
-                <div class="modal-header">
-                    <div><span class="admin-eyebrow">Credit adjustment</span><h2 id="creditModalTitle{{ $rider->id }}">{{ $rider->name ?: 'Rider #'.$rider->id }}</h2></div>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                </div>
-                <form method="POST" action="{{ route('dashboard.riders.credits', $rider) }}">
-                    @csrf
-                    <input type="hidden" name="rider_id" value="{{ $rider->id }}">
-                    <div class="modal-body">
-                        <div class="admin-form-note"><i class="fas fa-history"></i><span>Current balance: <strong>₱{{ number_format((float) ($rider->wallet?->credit_amount ?? 0), 2) }}</strong>. Every adjustment is saved in the rider's wallet transaction history with the administrator, amount, resulting balance, reason, and time.</span></div>
-                        <div class="form-group">
-                            <label for="creditAction{{ $rider->id }}">Adjustment</label>
-                            <select class="form-control" id="creditAction{{ $rider->id }}" name="action" required>
-                                <option value="add" @selected(old('rider_id') == $rider->id && old('action') === 'add')>Add credits</option>
-                                <option value="deduct" @selected(old('rider_id') == $rider->id && old('action') === 'deduct')>Deduct credits</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label for="creditAmount{{ $rider->id }}">Amount</label>
-                            <div class="input-group"><div class="input-group-prepend"><span class="input-group-text">₱</span></div><input class="form-control" id="creditAmount{{ $rider->id }}" name="amount" type="number" min="0.01" max="1000000" step="0.01" value="{{ old('rider_id') == $rider->id ? old('amount') : '' }}" required></div>
-                        </div>
-                        <div class="form-group mb-0">
-                            <label for="creditReason{{ $rider->id }}">Reason</label>
-                            <textarea class="form-control" id="creditReason{{ $rider->id }}" name="reason" rows="3" maxlength="500" placeholder="Why is this adjustment being made?" required>{{ old('rider_id') == $rider->id ? old('reason') : '' }}</textarea>
-                        </div>
-                    </div>
-                    <div class="modal-footer"><button type="button" class="btn admin-btn-secondary" data-dismiss="modal">Cancel</button><button type="submit" class="btn admin-btn-primary"><i class="fas fa-save mr-2"></i>Save adjustment</button></div>
-                </form>
-            </div>
-        </div>
-    </div>
-@endforeach
-
-@if ($errors->any() && old('rider_id'))
-<script>document.addEventListener('DOMContentLoaded', function () { $('#creditModal{{ (int) old('rider_id') }}').modal('show'); });</script>
-@endif
 @endsection
