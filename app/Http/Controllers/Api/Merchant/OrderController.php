@@ -243,19 +243,57 @@ class OrderController extends Controller
     }
 
     public function orderSummary() {
-        $orders = Orders::with(['cart.details', 'status', 'statementItem'])
-            ->wherePartnerId(Auth::User()->merchant->id)
+        return $this->merchantOrderSummary((int) Auth::user()->merchant->id);
+    }
+
+    public function mobileAwaitingSoaSummary(Request $request)
+    {
+        $merchant = $request->attributes->get('merchantAccount');
+        abort_unless(
+            $merchant && $request->attributes->get('merchantAccessType') === 'parent',
+            403,
+            'Only merchant owners can view statement totals.',
+        );
+
+        return $this->merchantOrderSummary((int) $merchant->id, awaitingSoaOnly: true);
+    }
+
+    private function merchantOrderSummary(int $partnerId, bool $awaitingSoaOnly = false)
+    {
+        $orders = Orders::query()
+            ->wherePartnerId($partnerId)
             ->whereNotNull('submitted_at')
+            ->when($awaitingSoaOnly, fn ($query) => $query->whereIn('order_status_id', LibraryStatus::COMPLETED_STATUSES))
             ->latest('submitted_at')
             ->get();
 
-        $orders->each(function ($order) {
+        $completed = $orders->whereIn('order_status_id', LibraryStatus::COMPLETED_STATUSES);
+        $completed->load('statementItem');
+        // Orders assigned to any SOA, including drafts, are excluded.
+        $awaitingStatement = $completed->whereNull('statementItem');
+
+        $ordersToPrice = $awaitingSoaOnly ? $awaitingStatement : $completed;
+        $ordersToPrice->load('cart.details');
+        $ordersToPrice->each(function ($order) {
             $summary = $order->cart ? $order->cart->cartItemSummary() : [];
             $order->dashboard_total = (float) str_replace(',', '', (string) ($summary['total'] ?? 0));
             $order->dashboard_commission = (float) str_replace(',', '', (string) ($summary['total_comm'] ?? 0));
         });
 
-        $completed = $orders->whereIn('order_status_id', LibraryStatus::COMPLETED_STATUSES);
+        $grossRevenue = (float) $awaitingStatement->sum('dashboard_total');
+        $commission = (float) $awaitingStatement->sum('dashboard_commission');
+        $awaitingSoa = [
+            'grossRevenue' => $grossRevenue,
+            'commission' => $commission,
+            'netRevenue' => $grossRevenue - $commission,
+            'awaitingStatementOrders' => $awaitingStatement->count(),
+        ];
+
+        if ($awaitingSoaOnly) {
+            return response()->json(['record' => $awaitingSoa])
+                ->header('Cache-Control', 'no-store');
+        }
+
         $now = now();
         $salesForPeriod = function (Carbon $start) use ($completed, $now) {
             return $completed->filter(function ($order) use ($start, $now) {
@@ -276,11 +314,6 @@ class OrderController extends Controller
             return ['label' => $date->format('D'), 'sales' => $sales];
         })->values();
 
-        // Once an order is assigned to an SOA it belongs in the statement
-        // history, not in the merchant's live, still-to-be-stated balance.
-        $awaitingStatement = $completed->whereNull('statementItem');
-        $grossRevenue = (float) $awaitingStatement->sum('dashboard_total');
-        $commission = (float) $awaitingStatement->sum('dashboard_commission');
         $data['record'] = [
             'pendingOrder' => $orders->whereBetween('order_status_id', [1, 6])->count(),
             'completed' => $completed->count(),
@@ -289,10 +322,7 @@ class OrderController extends Controller
             'salesToday' => $salesForPeriod($now->copy()->startOfDay()),
             'salesWeek' => $salesForPeriod($now->copy()->startOfWeek()),
             'salesMonth' => $salesForPeriod($now->copy()->startOfMonth()),
-            'grossRevenue' => $grossRevenue,
-            'commission' => $commission,
-            'netRevenue' => $grossRevenue - $commission,
-            'awaitingStatementOrders' => $awaitingStatement->count(),
+            ...$awaitingSoa,
             'averageOrder' => $completed->count() ? $completed->avg('dashboard_total') : 0,
             'completionRate' => $orders->count() ? ($completed->count() / $orders->count()) * 100 : 0,
             'salesTrend' => $salesTrend,

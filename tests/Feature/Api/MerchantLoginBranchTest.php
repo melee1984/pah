@@ -3,7 +3,9 @@
 namespace Tests\Feature\Api;
 
 use App\Http\Middleware\EnsureMerchantBranch;
+use App\LibraryStatus;
 use App\MerchantBranchUser;
+use App\StatementAccount;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,6 +23,8 @@ class MerchantLoginBranchTest extends TestCase
     private User $parentUser;
 
     private User $merchantUser;
+
+    private int $partnerId;
 
     protected function setUp(): void
     {
@@ -87,6 +91,7 @@ class MerchantLoginBranchTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $this->partnerId = $partnerId;
 
         DB::table('partner_location')->insert([
             [
@@ -226,6 +231,173 @@ class MerchantLoginBranchTest extends TestCase
         auth()->forgetGuards();
         $this->withToken($token)->postJson('/api/merchant/products/status/update', [])->assertForbidden();
         $this->withToken($token)->postJson('/api/merchant/toggle/store/online', [])->assertForbidden();
+    }
+
+    public function test_owner_can_list_published_statements_and_view_their_orders(): void
+    {
+        $published = StatementAccount::create([
+            'reference' => 'SOA-202612-000001',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_PUBLISHED,
+            'order_count' => 1,
+            'period_start' => '2026-12-01 00:00:00',
+            'period_end' => '2026-12-07 23:59:59',
+            'total_amount' => 1250,
+            'commission_amount' => 125,
+            'merchant_net_amount' => 1125,
+            'issued_at' => '2026-12-08 09:00:00',
+        ]);
+        $draft = StatementAccount::create([
+            'reference' => 'SOA-DRAFT',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_DRAFT,
+        ]);
+        $foreign = StatementAccount::create([
+            'reference' => 'SOA-OTHER-MERCHANT',
+            'partner_id' => 999,
+            'status' => StatementAccount::STATUS_PUBLISHED,
+        ]);
+        StatementAccount::create([
+            'reference' => 'SOA-LEGACY',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_ISSUED_LEGACY,
+            'issued_at' => '2026-11-08 09:00:00',
+        ]);
+        $published->items()->create([
+            'order_id' => 9001,
+            'order_number' => 'PH-9001',
+            'payment_type' => 'cod',
+            'funds_recipient' => 'merchant',
+            'completed_at' => '2026-12-03 14:30:00',
+            'quantity' => 2,
+            'total_amount' => 1250,
+            'commission_amount' => 125,
+            'merchant_net_amount' => 1125,
+        ]);
+
+        $token = $this->postMerchantLogin(['merchant_location_id' => 10], $this->parentUser)
+            ->assertOk()
+            ->json('access_token');
+        auth()->forgetGuards();
+
+        $this->withHeader('X-Admin-Request', 'apiRequestHandle001')
+            ->withToken($token)
+            ->getJson('/api/merchant/statements')
+            ->assertOk()
+            ->assertJsonCount(2, 'statements')
+            ->assertJsonPath('statements.0.reference', 'SOA-202612-000001')
+            ->assertJsonPath('statements.1.reference', 'SOA-LEGACY');
+
+        $this->withHeader('X-Admin-Request', 'apiRequestHandle001')
+            ->withToken($token)
+            ->getJson('/api/merchant/statements/'.$published->id)
+            ->assertOk()
+            ->assertJsonPath('statement.reference', 'SOA-202612-000001')
+            ->assertJsonPath('statement.settlement.merchant_owes_centavos', 12500)
+            ->assertJsonPath('statement.settlement.pahatud_owes_centavos', 0)
+            ->assertJsonPath('statement.orders.0.order_number', 'PH-9001')
+            ->assertJsonPath('statement.orders.0.merchant_net_amount', '1125.00');
+
+        $this->getJson('/api/merchant/statements/'.$draft->id)->assertNotFound();
+        $this->getJson('/api/merchant/statements/'.$foreign->id)->assertNotFound();
+    }
+
+    public function test_branch_login_cannot_read_owner_statements(): void
+    {
+        $statement = StatementAccount::create([
+            'reference' => 'SOA-OWNER',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_PUBLISHED,
+        ]);
+        $token = $this->postMerchantLogin()->assertOk()->json('access_token');
+        auth()->forgetGuards();
+
+        $this->withToken($token)->getJson('/api/merchant/statements')->assertForbidden();
+        $this->getJson('/api/merchant/statements/'.$statement->id)->assertForbidden();
+        $this->getJson('/api/merchant/statements/awaiting-summary')->assertForbidden();
+    }
+
+    public function test_mobile_awaiting_soa_matches_the_web_dashboard_for_the_owner(): void
+    {
+        config(['checkout.convenience_fee_rate' => 0.05, 'checkout.vat_rate' => 0]);
+        Schema::create('order', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('partner_id');
+            $table->unsignedBigInteger('cart_id');
+            $table->unsignedBigInteger('order_status_id');
+            $table->timestamp('submitted_at')->nullable();
+        });
+        Schema::create('cart', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('partner_id');
+            $table->unsignedBigInteger('partner_location_address_id');
+            $table->string('order_no');
+        });
+        Schema::create('cart_details', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('cart_id');
+            $table->unsignedBigInteger('item_id')->nullable();
+            $table->unsignedInteger('qty');
+            $table->decimal('price', 10, 2);
+            $table->decimal('price_comm_total', 10, 2);
+        });
+        Schema::create('products', function (Blueprint $table) {
+            $table->id();
+            $table->softDeletes();
+        });
+
+        $draft = StatementAccount::create([
+            'reference' => 'SOA-DRAFT',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_DRAFT,
+        ]);
+        $draft->items()->create(['order_id' => 3, 'order_number' => 'PH-3']);
+
+        $orders = [
+            [LibraryStatus::STATUS_DELIVERED, $this->partnerId, '2026-01-01', 10, 100, 12.50],
+            [LibraryStatus::STATUS_COMPLETED, $this->partnerId, '2026-01-02', 11, 200, 25.25],
+            [LibraryStatus::STATUS_COMPLETED, $this->partnerId, '2026-01-02', 10, 300, 30],
+            [LibraryStatus::STATUS_CANCELLED, $this->partnerId, '2026-01-02', 10, 400, 40],
+            [LibraryStatus::STATUS_ORDER_PLACED, $this->partnerId, '2026-01-02', 10, 500, 50],
+            [LibraryStatus::STATUS_COMPLETED, 999, '2026-01-02', 10, 600, 60],
+            [LibraryStatus::STATUS_COMPLETED, $this->partnerId, null, 10, 700, 70],
+        ];
+        foreach ($orders as $index => [$status, $partner, $submittedAt, $location, $price, $commission]) {
+            $id = $index + 1;
+            DB::table('cart')->insert([
+                'id' => $id, 'partner_id' => $partner,
+                'partner_location_address_id' => $location, 'order_no' => 'PH-'.$id,
+            ]);
+            DB::table('cart_details')->insert([
+                'cart_id' => $id, 'qty' => 1, 'price' => $price, 'price_comm_total' => $commission,
+            ]);
+            DB::table('order')->insert([
+                'id' => $id, 'partner_id' => $partner, 'cart_id' => $id,
+                'order_status_id' => $status, 'submitted_at' => $submittedAt,
+            ]);
+        }
+
+        $token = $this->postMerchantLogin(['merchant_location_id' => 10], $this->parentUser)
+            ->assertOk()
+            ->json('access_token');
+        auth()->forgetGuards();
+
+        $mobile = $this->withToken($token)
+            ->getJson('/api/merchant/statements/awaiting-summary?merchant_location_id=10')
+            ->assertOk()
+            ->json('record');
+        $this->assertEquals([
+            'grossRevenue' => 315,
+            'commission' => 37.75,
+            'netRevenue' => 277.25,
+            'awaitingStatementOrders' => 2,
+        ], $mobile);
+
+        $web = $this->actingAs($this->parentUser, 'web')
+            ->getJson('/api/merchant/dashboard/order/summary')
+            ->assertOk()
+            ->json('record');
+        $this->assertSame($mobile, array_intersect_key($web, $mobile));
     }
 
     private function postMerchantLogin(array $overrides = [], ?User $user = null)

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Merchant\ProfileController as MerchantProfileContro
 use App\Http\Controllers\Api\Merchant\VariantController as MerchantVariantController;
 use App\Http\Controllers\Api\Merchant\VoucherController as MerchantVoucherController;
 use App\Http\Controllers\Api\Mobile\Store\OrderController as StoreOrderController;
+use App\Http\Controllers\Api\Mobile\Store\StatementAccountController as StoreStatementAccountController;
 use App\Http\Controllers\Api\PartnerController;
 use App\Http\Controllers\Api\PartnerLocationCheckoutOptionController;
 use App\Http\Controllers\Api\User\AccessController;
@@ -112,6 +113,9 @@ Route::group(['middleware' => 'isRequest'], function () {
             Route::post('orders/{order}/ready-for-pickup', [StoreOrderController::class, 'markOrderReadyForPickup'])->name('merchant.orders.ready-for-pickup');
             Route::post('orders/{order}/complete', [StoreOrderController::class, 'completeOrder'])->name('merchant.orders.complete');
             Route::post('orders/{order}/cancel', [StoreOrderController::class, 'cancelOrder'])->name('merchant.orders.cancel');
+            Route::get('statements', [StoreStatementAccountController::class, 'index'])->name('merchant.statements.index');
+            Route::get('statements/awaiting-summary', [MerchantOrderController::class, 'mobileAwaitingSoaSummary'])->name('merchant.statements.awaiting-summary');
+            Route::get('statements/{statement}', [StoreStatementAccountController::class, 'show'])->whereNumber('statement')->name('merchant.statements.show');
             // Route::get('bookings', [StoreOrderController::class, 'bookings']);
             Route::get('accepted/bookings', [StoreOrderController::class, 'getAcceptedBooking']);
             // Route::get('accepted/day/bookings', [StoreOrderController::class, 'getAcceptedBookingByDate']);
