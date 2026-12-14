@@ -97,6 +97,8 @@ class MerchantBranchUserManagementTest extends TestCase
         $this->assertFalse($branchUser->hasRole('partner'));
         $this->assertTrue($branchUser->hasPermissionTo('branch.orders.prepare'));
         $this->assertFalse($branchUser->hasPermissionTo('branch.payments.record'));
+        $this->assertTrue($branchUser->must_change_password);
+        $this->assertNotNull($branchUser->temporary_password_created_at);
         $this->assertSame(50, (int) $branchUser->merchant->id);
         $this->assertDatabaseHas('merchant_branch_users', [
             'user_id' => $branchUser->id,
@@ -179,6 +181,28 @@ class MerchantBranchUserManagementTest extends TestCase
         $this->actingAs($this->owner)->get('/merchant/users')->assertOk()
             ->assertSee('name="role"', false)->assertSee('Kitchen')->assertSee('Cashier')
             ->assertSee('value="app_user"', false)->assertSee('App User');
+    }
+
+    public function test_owner_can_filter_the_user_directory(): void
+    {
+        $this->withoutVite();
+        $kitchen = $this->staff('kitchen');
+        $cashier = $this->staff('cashier');
+        $cashier->forceFill([
+            'firstname' => 'Till',
+            'lastname' => 'Operator',
+            'email' => 'till@example.com',
+            'mobile' => '09172222222',
+        ])->save();
+
+        MerchantBranchUser::query()->where('user_id', $cashier->id)->update(['active' => false]);
+
+        $this->actingAs($this->owner)
+            ->get('/merchant/users?search=Till&role=cashier&status=disabled&branch_id=500')
+            ->assertOk()
+            ->assertSee('Till Operator')
+            ->assertDontSee($kitchen->email)
+            ->assertSee('1 found');
     }
 
     public function test_owner_can_open_published_statements_from_the_merchant_sidebar(): void

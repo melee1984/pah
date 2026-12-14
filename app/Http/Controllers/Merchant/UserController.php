@@ -16,18 +16,56 @@ use Illuminate\Validation\Rule;
 
 class UserController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $merchant = $this->ownedMerchant();
+        $branches = $merchant->locations()->orderBy('address_1')->orderBy('city')->get();
+        $role = $request->string('role')->toString();
+        $status = $request->string('status')->toString();
+        $search = trim($request->string('search')->toString());
+
+        $assignments = MerchantBranchUser::query()
+            ->with(['user.roles', 'branch'])
+            ->where('partner_id', $merchant->id);
+
+        if ($request->filled('branch_id')) {
+            $assignments->where('partner_location_id', $request->integer('branch_id'));
+        }
+
+        if (array_key_exists($role, MerchantStaffRoles::LABELS)) {
+            $assignments->whereHas('user.roles', fn ($query) => $query->where('name', $role));
+        }
+
+        if (in_array($status, ['active', 'disabled'], true)) {
+            $assignments->where('active', $status === 'active');
+        }
+
+        if ($search !== '') {
+            $assignments->whereHas('user', function ($query) use ($search) {
+                $query->where(function ($userQuery) use ($search) {
+                    $userQuery->where('firstname', 'like', "%{$search}%")
+                        ->orWhere('lastname', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%")
+                        ->orWhere('mobile', 'like', "%{$search}%");
+                });
+            });
+        }
+
+        $allAssignments = MerchantBranchUser::query()->where('partner_id', $merchant->id);
 
         return view('merchant.pages.users.index', [
-            'branches' => $merchant->locations()->orderBy('address_1')->orderBy('city')->get(),
-            'merchantUsers' => MerchantBranchUser::query()
-                ->with(['user.roles', 'branch'])
-                ->where('partner_id', $merchant->id)
+            'branches' => $branches,
+            'merchantUsers' => $assignments
                 ->orderByDesc('active')
-                ->latest()
-                ->get(),
+                ->latest('id')
+                ->paginate(25)
+                ->withQueryString(),
+            'userStats' => [
+                'total' => (clone $allAssignments)->count(),
+                'active' => (clone $allAssignments)->where('active', true)->count(),
+                'disabled' => (clone $allAssignments)->where('active', false)->count(),
+                'branches' => (clone $allAssignments)->where('active', true)->distinct()->count('partner_location_id'),
+            ],
         ]);
     }
 
@@ -60,6 +98,11 @@ class UserController extends Controller
 
             if (Schema::hasColumn('users', 'name')) {
                 $attributes['name'] = trim($validated['firstname'].' '.$validated['lastname']);
+            }
+
+            if (Schema::hasColumn('users', 'must_change_password')) {
+                $attributes['must_change_password'] = true;
+                $attributes['temporary_password_created_at'] = now();
             }
 
             $user = new User;
