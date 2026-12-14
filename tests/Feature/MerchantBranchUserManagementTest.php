@@ -177,7 +177,8 @@ class MerchantBranchUserManagementTest extends TestCase
         $this->withoutVite();
         $this->staff();
         $this->actingAs($this->owner)->get('/merchant/users')->assertOk()
-            ->assertSee('name="role"', false)->assertSee('Kitchen')->assertSee('Cashier');
+            ->assertSee('name="role"', false)->assertSee('Kitchen')->assertSee('Cashier')
+            ->assertSee('value="app_user"', false)->assertSee('App User');
     }
 
     public function test_owner_can_open_published_statements_from_the_merchant_sidebar(): void

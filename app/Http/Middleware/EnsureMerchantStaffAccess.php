@@ -3,8 +3,11 @@
 namespace App\Http\Middleware;
 
 use App\Http\Controllers\Api\Mobile\Store\OrderController;
+use App\Http\Controllers\Api\Merchant\OrderController as MerchantOrderController;
+use App\Http\Controllers\Api\Mobile\Store\StatementAccountController;
 use App\Http\Controllers\Api\User\AccessController;
 use App\MerchantBranchUser;
+use App\Support\MerchantStaffRoles;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -38,6 +41,22 @@ class EnsureMerchantStaffAccess
                 && $user->hasPermissionTo('branch.orders.view', 'web');
             $canLogout = $controller === AccessController::class
                 && $method === 'postLogout';
+            if ($user->hasRole(MerchantStaffRoles::APP_USER)) {
+                // The mobile middleware validates the merchant and fixes the branch to the assignment.
+                $canUseApp = $request->attributes->get('merchantAccessType') === 'branch' && (
+                    ($request->isMethod('GET') && (
+                        ($controller === OrderController::class && in_array($method, [
+                            'orders', 'show', 'riderOffers', 'products',
+                        ], true))
+                        || ($controller === StatementAccountController::class && in_array($method, ['index', 'show'], true))
+                        || ($controller === MerchantOrderController::class && $method === 'mobileAwaitingSoaSummary')
+                    )) || $canLogout
+                );
+                abort_unless($canUseApp, 403);
+
+                return $next($request);
+            }
+
             if ($canReadOrders || $canLogout) {
                 return $next($request);
             }

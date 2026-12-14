@@ -302,6 +302,24 @@ class MerchantLoginBranchTest extends TestCase
         $this->getJson('/api/merchant/statements/'.$foreign->id)->assertNotFound();
     }
 
+    public function test_app_user_can_read_merchant_statements_without_write_access(): void
+    {
+        $this->merchantUser->syncRoles(['app_user']);
+        $statement = StatementAccount::create([
+            'reference' => 'SOA-APP-USER',
+            'partner_id' => $this->partnerId,
+            'status' => StatementAccount::STATUS_PUBLISHED,
+        ]);
+        $token = $this->postMerchantLogin()->assertOk()->assertJsonPath('staff_role', 'app_user')
+            ->assertJsonPath('selected_branch.id', 11)->json('access_token');
+        auth()->forgetGuards();
+
+        $this->withToken($token)->getJson('/api/merchant/statements')->assertOk()
+            ->assertJsonPath('statements.0.id', $statement->id);
+        $this->getJson('/api/merchant/statements/'.$statement->id)->assertOk();
+        $this->postJson('/api/merchant/toggle/store/online')->assertForbidden();
+    }
+
     public function test_branch_login_cannot_read_owner_statements(): void
     {
         $statement = StatementAccount::create([

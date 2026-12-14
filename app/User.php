@@ -89,12 +89,12 @@ class User extends Authenticatable
      */
     public function isMerchant() 
     {
-        return $this->hasAnyRole(['partner', 'kitchen', 'cashier']);
+        return $this->hasRole('partner') || $this->isMerchantStaff();
     }
     
     public function isMerchantStaff(): bool
     {
-        return $this->hasAnyRole(['kitchen', 'cashier']);
+        return $this->hasAnyRole(array_keys(\App\Support\MerchantStaffRoles::LABELS));
     }
 
     /**

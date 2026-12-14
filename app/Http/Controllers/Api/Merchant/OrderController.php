@@ -250,7 +250,8 @@ class OrderController extends Controller
     {
         $merchant = $request->attributes->get('merchantAccount');
         abort_unless(
-            $merchant && $request->attributes->get('merchantAccessType') === 'parent',
+            $merchant && ($request->attributes->get('merchantAccessType') === 'parent'
+                || $request->user()?->hasRole(\App\Support\MerchantStaffRoles::APP_USER)),
             403,
             'Only merchant owners can view statement totals.',
         );

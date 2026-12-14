@@ -107,7 +107,7 @@ class UserController extends Controller
                 $user = $merchantUser->user;
                 $accessChanged = $accessChanged || ! $user->hasRole($validated['role']);
                 // Only replace merchant staff roles; preserve unrelated account roles.
-                foreach (['partner', 'kitchen', 'cashier'] as $role) {
+                foreach (['partner', ...array_keys(MerchantStaffRoles::LABELS)] as $role) {
                     if ($user->hasRole($role)) {
                         $user->removeRole($role);
                     }

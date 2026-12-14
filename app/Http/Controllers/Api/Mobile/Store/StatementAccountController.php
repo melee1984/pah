@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\StatementPayments;
 use App\StatementAccount;
 use App\StatementAccountItem;
+use App\Support\MerchantStaffRoles;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -71,7 +72,8 @@ class StatementAccountController extends Controller
     {
         $merchant = $request->attributes->get('merchantAccount');
         abort_unless(
-            $merchant && $request->attributes->get('merchantAccessType') === 'parent',
+            $merchant && ($request->attributes->get('merchantAccessType') === 'parent'
+                || $request->user()?->hasRole(MerchantStaffRoles::APP_USER)),
             403,
             'Only merchant owners can view statements.',
         );
