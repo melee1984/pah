@@ -44,7 +44,7 @@ Route::get('home-promo-banner', [ResourcesController::class, 'getPromoBanner']);
 Route::middleware(['api', 'web'])->group(function () {
 
     Route::post('account/login', [AccessController::class, 'login']);
-    Route::post('account/register', [AccessController::class, 'register']);
+    Route::post('account/register', [AccessController::class, 'register'])->middleware('throttle:10,1');
     Route::post('login/submit', [\App\Http\Controllers\Customer\AccountController::class, 'login'])
         ->middleware(['throttle:10,1', 'turnstile:customer_login']);
 

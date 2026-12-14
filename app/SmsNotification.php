@@ -2,133 +2,48 @@
 
 namespace App;
 
+use App\Services\CustomerOtpService;
+use App\Services\SemaphoreSms;
+use App\Services\SmsDeliveryException;
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * Order-related SMS. Sent through SemaphoreSms, so the API key comes from
+ * SEMAPHORE_API_KEY in .env and every message counts toward the daily SMS
+ * budget. Never put an API key or phone number in this file.
+ */
 class SmsNotification extends Model
 {
-     //
-    //
-    public static function sendPaymentReceived() {
+    /** Sends the checkout confirmation code to the customer. */
+    public static function sendCompleteOrder($mobile, $code): bool
+    {
+        $number = CustomerOtpService::normalizePhilippineMobile((string) $mobile) ?? (string) $mobile;
 
-    	$ch = curl_init();
-
-    	
-    	$userMobile = "09162986547";
-    	// 
-    		
-    	// $message = "We have received the amount of P2752 to our BPI Savings Account. We will proceed and process your bills Payment, Thank you.";
-    	// 
-    	$message = "Your payment to Davao Light with the amount of P235 has been processed and your payment will be posted within 3 business days. Ref No 00334, Thank you";
-    	
-    	// $message = "We've cancelled the transaction ref 00237 due to the wrong amount. Thank you.";
-    	
-    	// $message = "Your Payment to your Davao City Water District is completed, Thank you for using Findnora.";
-
-		$parameters = array(
-		    'apikey' => '2ca8701c1d35bb5406cac42db35d9835', //Your API KEY
-		    'number' => $userMobile, 
-		    'message' => $message,
-		    'sendername' => 'PahatudFood'
-		);
-		
-		curl_setopt( $ch, CURLOPT_URL,'https://semaphore.co/api/v4/messages' );
-		curl_setopt( $ch, CURLOPT_POST, 1 );
-
-		//Send the parameters set above with the request
-		curl_setopt( $ch, CURLOPT_POSTFIELDS, http_build_query( $parameters ) );
-
-		// Receive response from server
-		curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
-		$output = curl_exec( $ch );
-		curl_close ($ch);
-
-		//Show the server response
-		// echo $output;
- 
+        return self::deliver($number, "Your One Time Pin (OTP) is {$code}. Please use this code to complete your order.");
     }
 
-     public static function sendCompleteOrder($mobile, $code) {
+    /** Alerts staff (SEMAPHORE_ALERT_NUMBER) that a new booking came in. */
+    public static function sendNewOrder(): bool
+    {
+        $number = config('services.semaphore.alert_number');
+        if (! $number) {
+            return false;
+        }
 
-     	// return; 
-     	
-    	$ch = curl_init();
-
-    	$message = "Your One Time Pin (OTP) is " . $code . ". Please use this code to complete your order.";
-    	
-    	$parameters = array(
-		    'apikey' => '2ca8701c1d35bb5406cac42db35d9835', //Your API KEY
-		    'number' => $mobile, 
-		    'message' => $message,
-		    'sendername' => 'PahatudFood'
-		);
-		curl_setopt( $ch, CURLOPT_URL,'https://semaphore.co/api/v4/messages' );
-		curl_setopt( $ch, CURLOPT_POST, 1 );
-
-		//Send the parameters set above with the request
-		curl_setopt( $ch, CURLOPT_POSTFIELDS, http_build_query( $parameters ) );
-
-		// Receive response from server
-		curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
-		$output = curl_exec( $ch );
-		curl_close ($ch);
-
-		//Show the server response
-		// echo $output;
+        return self::deliver($number, 'Dashboard Update Trigger. Please check.');
     }
 
-    public static function sendSMS($message, $userMobile) {
+    /** Best effort, as before: a failed SMS must not break checkout or booking. */
+    private static function deliver(string $number, string $message): bool
+    {
+        try {
+            app(SemaphoreSms::class)->send($number, $message);
 
-    	$ch = curl_init();
+            return true;
+        } catch (SmsDeliveryException $exception) {
+            report($exception);
 
-    	$parameters = array(
-		    'apikey' => '0f6a51a85d7e47b78d579224153f6c84', //Your API KEY
-		    'number' => $userMobile, 
-		    'message' => $message,
-		    'sendername' => 'FINDNORA'
-		);
-		
-		curl_setopt( $ch, CURLOPT_URL,'https://semaphore.co/api/v4/messages' );
-		curl_setopt( $ch, CURLOPT_POST, 1 );
-
-		//Send the parameters set above with the request
-		curl_setopt( $ch, CURLOPT_POSTFIELDS, http_build_query( $parameters ) );
-
-		// Receive response from server
-		curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
-		$output = curl_exec( $ch );
-		curl_close ($ch);
-
-		//Show the server response
-		// echo $output;
-
+            return false;
+        }
     }
-
-
-     public static function sendNewOrder() {
-
-    	$ch = curl_init();
-
-    	$message = "Dashboard Update Trigger. Please check.";
-    	
-    	$parameters = array(
-		    'apikey' => '2ca8701c1d35bb5406cac42db35d9835', //Your API KEY
-		    'number' => '09162986547', 
-		    'message' => $message,
-		    'sendername' => 'PahatudFood'
-		);
-		curl_setopt( $ch, CURLOPT_URL,'https://semaphore.co/api/v4/messages' );
-		curl_setopt( $ch, CURLOPT_POST, 1 );
-
-		//Send the parameters set above with the request
-		curl_setopt( $ch, CURLOPT_POSTFIELDS, http_build_query( $parameters ) );
-
-		// Receive response from server
-		curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
-		$output = curl_exec( $ch );
-		curl_close ($ch);
-
-		//Show the server response
-		// echo $output;
-    }
-    
 }

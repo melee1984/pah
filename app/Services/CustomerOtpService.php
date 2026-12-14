@@ -4,14 +4,17 @@ namespace App\Services;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 /**
  * Issues and checks one-time codes for the customer app.
  *
- * Codes are 6 digits, stored as SHA-256 hashes, valid for 10 minutes, and
+ * Codes are 6 digits, stored as HMAC-SHA-256 hashes keyed with APP_KEY (so a
+ * leaked table cannot be brute-forced offline), valid for 10 minutes, and
  * allow at most 5 wrong attempts. A new code for the same purpose and
- * destination can only be requested once the resend cooldown has passed.
+ * destination can only be requested once the resend cooldown has passed, and
+ * each destination has an hourly and daily cap across all purposes.
  */
 class CustomerOtpService
 {
@@ -48,6 +51,33 @@ class CustomerOtpService
     }
 
     /**
+     * Seconds until [destination] may be sent another code under the hourly
+     * and daily caps, or 0 when it may. Allowed requests are counted at once,
+     * before the account lookup, so a capped answer means the same thing for
+     * registered and unknown destinations.
+     */
+    public function hitDestinationLimit(string $destination): int
+    {
+        $limits = [
+            'hour' => [(int) config('services.semaphore.per_destination_hourly', 5), 3600],
+            'day' => [(int) config('services.semaphore.per_destination_daily', 10), 86400],
+        ];
+        $id = hash('sha256', Str::lower($destination));
+
+        foreach ($limits as $window => [$max, $decay]) {
+            $key = "otp-destination:{$window}:{$id}";
+            if (RateLimiter::tooManyAttempts($key, max(1, $max))) {
+                return max(1, RateLimiter::availableIn($key));
+            }
+        }
+        foreach ($limits as $window => [, $decay]) {
+            RateLimiter::hit("otp-destination:{$window}:{$id}", $decay);
+        }
+
+        return 0;
+    }
+
+    /**
      * Creates a challenge and returns [reference, plain code]. Earlier open
      * challenges for the same purpose and destination are discarded so only
      * the newest code works.
@@ -72,7 +102,7 @@ class CustomerOtpService
                 'channel' => $channel,
                 'destination' => $destination,
                 'user_id' => $userId,
-                'code_hash' => hash('sha256', $code),
+                'code_hash' => self::hashCode($code),
                 'expires_at' => now()->addSeconds(self::EXPIRES_IN_SECONDS),
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -80,6 +110,15 @@ class CustomerOtpService
         });
 
         return [$reference, $code];
+    }
+
+    /** Stores the code the SMS provider says it actually delivered. */
+    public function replaceCode(string $reference, string $code): void
+    {
+        DB::table(self::TABLE)->where('reference', $reference)->update([
+            'code_hash' => self::hashCode($code),
+            'updated_at' => now(),
+        ]);
     }
 
     public function discard(string $reference): void
@@ -110,7 +149,7 @@ class CustomerOtpService
 
         // A challenge created for an unknown account (to avoid revealing which
         // emails or numbers are registered) never accepts any code.
-        if (! $challenge->user_id || ! hash_equals($challenge->code_hash, hash('sha256', $code))) {
+        if (! $challenge->user_id || ! hash_equals($challenge->code_hash, self::hashCode($code))) {
             DB::table(self::TABLE)->where('id', $challenge->id)->increment('attempts');
 
             return [422, 'The verification code is incorrect.'];
@@ -133,13 +172,16 @@ class CustomerOtpService
         return $token;
     }
 
-    /** Returns the verified recovery challenge that [token] authorizes, if any. */
-    public function findAuthorizedReset(string $reference, string $token, string $email): ?object
+    /**
+     * Returns the verified recovery challenge that [token] authorizes for
+     * [destination] (the email or normalized mobile the code went to), if any.
+     */
+    public function findAuthorizedReset(string $reference, string $token, string $destination): ?object
     {
         $challenge = DB::table(self::TABLE)
             ->where('reference', $reference)
             ->where('purpose', 'recovery')
-            ->where('destination', $email)
+            ->where('destination', $destination)
             ->whereNotNull('verified_at')
             ->whereNotNull('user_id')
             ->first();
@@ -154,6 +196,11 @@ class CustomerOtpService
         }
 
         return $challenge;
+    }
+
+    private static function hashCode(string $code): string
+    {
+        return hash_hmac('sha256', $code, (string) config('app.key'));
     }
 
     /**

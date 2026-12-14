@@ -6,13 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Mail\CustomerVerificationCodeMail;
 use App\Model\Cart;
 use App\Services\CustomerOtpService;
+use App\Services\SemaphoreSms;
+use App\Services\SmsDeliveryException;
+use App\Support\CustomerRegistrationRules;
 use App\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Validator;
@@ -21,7 +24,8 @@ use Throwable;
 
 /**
  * Customer app: password recovery by emailed code, and sign-in with an SMS
- * code sent to the account's mobile number.
+ * code sent to the account's mobile number. SMS goes through Semaphore's OTP
+ * route (see SemaphoreSms).
  *
  * Send-code endpoints answer the same way whether or not an account exists,
  * so they cannot be used to discover registered emails or numbers. For an
@@ -29,7 +33,14 @@ use Throwable;
  */
 class AccountRecoveryController extends Controller
 {
-    public function __construct(private CustomerOtpService $otp) {}
+    private const LOGIN_SMS = 'Your PahatudFood login code is {otp}. It expires in 10 minutes. Never share it with anyone, including Pahatud staff.';
+
+    private const PASSWORD_CHANGED_SMS = 'Your PahatudFood password was just changed and other devices were signed out. If this was not you, contact Pahatud support right away.';
+
+    public function __construct(
+        private CustomerOtpService $otp,
+        private SemaphoreSms $sms,
+    ) {}
 
     /** POST /api/mobile/account/password/forgot  { email } */
     public function forgotPassword(Request $request): JsonResponse
@@ -42,8 +53,8 @@ class AccountRecoveryController extends Controller
         }
 
         $email = Str::lower(trim($request->input('email')));
-        if ($wait = $this->otp->secondsUntilResend('recovery', $email)) {
-            return $this->error("Please wait {$wait} seconds before requesting another code.", 429);
+        if ($response = $this->throttled('recovery', $email)) {
+            return $response;
         }
 
         $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
@@ -94,10 +105,10 @@ class AccountRecoveryController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'challenge_id' => 'required|uuid',
-            'verification_token' => 'required|string',
-            'email' => 'required|email',
-            'password' => 'required|string|min:6|max:72|confirmed',
-        ]);
+            'verification_token' => 'required|string|max:255',
+            'email' => 'required|email|max:255',
+            'password' => array_merge(CustomerRegistrationRules::password(), ['confirmed']),
+        ], CustomerRegistrationRules::messages());
         if ($validator->fails()) {
             $message = $validator->errors()->first('password')
                 ?: 'Please check the details and try again.';
@@ -113,15 +124,22 @@ class AccountRecoveryController extends Controller
         );
         $user = $challenge ? User::find($challenge->user_id) : null;
 
-        if (! $user || Str::lower($user->email) !== $email) {
+        // The account must still own the email the code went to.
+        if (! $user || Str::lower((string) $user->email) !== $email) {
             return $this->error('This reset link has expired. Please start again.', 422);
         }
 
-        DB::transaction(function () use ($user, $challenge) {
-            // Clearing api_token signs the account out of every device.
+        if (Hash::check($request->input('password'), (string) $user->password)) {
+            return $this->error('Choose a password you have not used for this account.', 422);
+        }
+
+        DB::transaction(function () use ($user, $challenge, $request) {
+            // Clearing api_token signs the app out on every device; a new
+            // remember_token kills every "remember me" cookie on the web.
             $user->forceFill([
-                'password' => Hash::make(request('password')),
+                'password' => Hash::make($request->input('password')),
                 'api_token' => null,
+                'remember_token' => Str::random(60),
             ])->save();
 
             DB::table(CustomerOtpService::TABLE)
@@ -130,13 +148,22 @@ class AccountRecoveryController extends Controller
                 ->delete();
         });
 
+        Log::notice('customer.password_reset', ['user_id' => $user->id, 'ip' => $request->ip()]);
+        $this->notifyPasswordChanged($user);
+
         return response()->json([
             'status' => 1,
             'message' => 'Your password has been reset. You can now log in.',
         ]);
     }
 
-    /** POST /api/mobile/account/phone/otp  { mobile } */
+    /**
+     * POST /api/mobile/account/phone/otp  { mobile }
+     *
+     * The order of checks matters: everything that can refuse a request runs
+     * before the account lookup, so refusals never reveal whether the number
+     * is registered.
+     */
     public function sendPhoneCode(Request $request): JsonResponse
     {
         $mobile = CustomerOtpService::normalizePhilippineMobile($request->input('mobile'));
@@ -144,12 +171,12 @@ class AccountRecoveryController extends Controller
             return $this->error('Enter a valid Philippine mobile number.', 422);
         }
 
-        if (! config('services.semaphore.key')) {
-            return $this->error('Phone sign-in is not available right now.', 503);
+        if (! $this->sms->isAvailable()) {
+            return $this->error('SMS codes are not available right now. Please try again later.', 503);
         }
 
-        if ($wait = $this->otp->secondsUntilResend('login', $mobile)) {
-            return $this->error("Please wait {$wait} seconds before requesting another code.", 429);
+        if ($response = $this->throttled('login', $mobile)) {
+            return $response;
         }
 
         $users = $this->usersWithMobile($mobile);
@@ -165,16 +192,11 @@ class AccountRecoveryController extends Controller
 
         if ($user) {
             try {
-                Http::asForm()
-                    ->timeout(10)
-                    ->post(config('services.semaphore.url'), [
-                        'apikey' => config('services.semaphore.key'),
-                        'number' => $mobile,
-                        'message' => "Your PahatudFood login code is {$code}. It expires in 10 minutes. Never share this code.",
-                        'sendername' => config('services.semaphore.sender'),
-                    ])
-                    ->throw();
-            } catch (Throwable $exception) {
+                $delivered = $this->sms->sendOtp($mobile, self::LOGIN_SMS, $code);
+                if ($delivered !== $code) {
+                    $this->otp->replaceCode($reference, $delivered);
+                }
+            } catch (SmsDeliveryException $exception) {
                 $this->otp->discard($reference);
                 report($exception);
 
@@ -208,7 +230,7 @@ class AccountRecoveryController extends Controller
 
         $user = User::find($result->user_id);
         $this->otp->discard($result->reference);
-        if (! $user) {
+        if (! $user || CustomerOtpService::normalizePhilippineMobile($user->mobile) !== $mobile) {
             return $this->error('This account is no longer available.', 422);
         }
 
@@ -220,6 +242,7 @@ class AccountRecoveryController extends Controller
         ])->save();
 
         Auth::login($user);
+        Log::notice('customer.sms_login', ['user_id' => $user->id, 'ip' => $request->ip()]);
         $sessionId = Session::getId();
         $cart = Cart::firstOrCreate([
             'session_id' => $sessionId,
@@ -240,6 +263,37 @@ class AccountRecoveryController extends Controller
             'session_id' => $sessionId,
             'photo' => $user->avatar,
         ]);
+    }
+
+    /** Resend cooldown, then the per-destination hourly/daily caps. */
+    private function throttled(string $purpose, string $destination): ?JsonResponse
+    {
+        if ($wait = $this->otp->secondsUntilResend($purpose, $destination)) {
+            return $this->error("Please wait {$wait} seconds before requesting another code.", 429);
+        }
+
+        if ($wait = $this->otp->hitDestinationLimit($destination)) {
+            $minutes = (int) ceil($wait / 60);
+
+            return $this->error("Too many codes requested. Please try again in {$minutes} minutes.", 429);
+        }
+
+        return null;
+    }
+
+    /** Best effort: a failed notice must not undo a completed reset. */
+    private function notifyPasswordChanged(User $user): void
+    {
+        $mobile = CustomerOtpService::normalizePhilippineMobile($user->mobile);
+        if (! $mobile || ! $this->sms->isAvailable()) {
+            return;
+        }
+
+        try {
+            $this->sms->send($mobile, self::PASSWORD_CHANGED_SMS);
+        } catch (SmsDeliveryException $exception) {
+            report($exception);
+        }
     }
 
     /** @return \Illuminate\Support\Collection<int, User> */

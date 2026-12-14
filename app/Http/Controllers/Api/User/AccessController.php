@@ -18,6 +18,7 @@ use Session;
 use Auth;
 use URL;
 use App\Model\Cart;
+use App\Support\CustomerRegistrationRules;
 
 class AccessController extends Controller
 {
@@ -84,7 +85,7 @@ class AccessController extends Controller
 
           $cart = Cart::firstOrCreate([
               'session_id' => $session_id,
-              'ip_address' => $_SERVER['REMOTE_ADDR'],
+              'ip_address' => request()->ip(),
           ]);
 
 
@@ -335,35 +336,32 @@ class AccessController extends Controller
   public function registerMobile2(Request $request)
   {
     
-    // Validations
+    // Validations (shared with every customer sign-up path)
     $rules = [
-      'fullname'     => 'required',
-      'email'    => 'required|unique:users,email',
-      'mobile'    => 'required',
-      'password' => 'required|min:5'
+      'fullname' => CustomerRegistrationRules::name(),
+      'email'    => CustomerRegistrationRules::email(),
+      'mobile'   => CustomerRegistrationRules::mobile(),
+      'password' => CustomerRegistrationRules::password(),
     ];
 
-    $validator = Validator::make($request->all(), $rules);
+    $validator = Validator::make($request->all(), $rules, CustomerRegistrationRules::messages(), [
+      'fullname' => 'name',
+    ]);
 
     if ($validator->fails()) {
-      // Validation failed
-      // return response()->json([
-      //   'message' => $validator->messages(),
-      // ]);
-      // 
-      $data['message'] = $validator->messages()->first();
-
        return response()->json([
+        'status' => 0,
         'message' => $validator->messages()->first(),
       ]);
-      
 
     } else {
 
+      $input = CustomerRegistrationRules::normalized($request->only(['fullname', 'email', 'mobile']));
+
       $user = new User;
-      $user->firstname = $request->input('fullname');
-      $user->email = $request->input('email');
-      $user->mobile = $request->input('mobile');
+      $user->firstname = $input['fullname'];
+      $user->email = $input['email'];
+      $user->mobile = $input['mobile'];
       $user->password =  Hash::make($request->input('password'));
       $user->api_token = $this->apiToken;
       $user->save();
@@ -376,7 +374,7 @@ class AccessController extends Controller
 
           $cart = Cart::firstOrCreate([
               'session_id' => $session_id,
-              'ip_address' => $_SERVER['REMOTE_ADDR'],
+              'ip_address' => request()->ip(),
           ]);
 
           if ($cart) {
@@ -409,33 +407,36 @@ class AccessController extends Controller
    */
   public function register(Request $request)
   {
-    // Validations
+    // Validations (shared with every customer sign-up path)
     $rules = [
-      'firstname' => 'required',
-      'lastname'  => 'required',
-      'email'     => 'required|email|unique:users,email',
-      'mobile'    => 'required',
-      'city'    => 'required',
-      'password'  => 'required|min:5|confirmed',
-    ];  
+      'firstname' => CustomerRegistrationRules::name(),
+      'lastname'  => CustomerRegistrationRules::name(),
+      'email'     => CustomerRegistrationRules::email(),
+      'mobile'    => CustomerRegistrationRules::mobile(),
+      'city'      => 'required|string|max:120',
+      'password'  => array_merge(CustomerRegistrationRules::password(), ['confirmed']),
+    ];
 
-    $validator = Validator::make($request->all(), $rules);
+    $validator = Validator::make($request->all(), $rules, CustomerRegistrationRules::messages());
 
     if ($validator->fails()) {
       // Validation failed
       return response()->json([
+        'status' => 0,
         'message' => $validator->messages(),
       ]);
     } else {
 
+      $input = CustomerRegistrationRules::normalized($request->only(['firstname', 'lastname', 'email', 'mobile']));
+
       $user = new User;
-      $user->lastname = $request->input('lastname');
-      $user->firstname = $request->input('firstname');
-      $user->email = $request->input('email');
-      $user->mobile = $request->input('mobile');
+      $user->lastname = $input['lastname'];
+      $user->firstname = $input['firstname'];
+      $user->email = $input['email'];
+      $user->mobile = $input['mobile'];
       $user->password =  Hash::make($request->input('password'));
       $user->api_token = $this->apiToken;
-      $user->city  = $request->input('city');
+      $user->city  = trim($request->input('city'));
       $user->save();
 
       if($user) {
@@ -446,7 +447,7 @@ class AccessController extends Controller
 
           $cart = Cart::firstOrCreate([
               'session_id' => $session_id,
-              'ip_address' => $_SERVER['REMOTE_ADDR'],
+              'ip_address' => request()->ip(),
           ]);
 
           if ($cart) {

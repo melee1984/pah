@@ -52,11 +52,13 @@ Route::group(['middleware' => 'isRequest'], function () {
         Route::get('restaurant/{partner:id}', [MobileHomeController::class, 'restaurant']);
         Route::post('account/login', [AccessController::class, 'login']);
         Route::post('account/google', [AccessController::class, 'google']);
-        Route::post('account/register', [AccessController::class, 'register']);
+        Route::post('account/register', [AccessController::class, 'register'])->middleware('throttle:10,1');
         Route::post('login/submit', [AccessController::class, 'login']);
 
         // Password recovery (emailed code) and phone sign-in (SMS code).
-        // Sending is limited harder than verifying to cap email/SMS costs.
+        // Sending is limited harder than verifying to cap email/SMS costs; on
+        // top of this per-IP limit, each destination has its own hourly/daily
+        // cap and SMS has a global daily budget (config/services.php).
         Route::middleware('throttle:6,10')->group(function () {
             Route::post('account/password/forgot', [AccountRecoveryController::class, 'forgotPassword']);
             Route::post('account/phone/otp', [AccountRecoveryController::class, 'sendPhoneCode']);
@@ -123,7 +125,7 @@ Route::group(['middleware' => 'isRequest'], function () {
 
         });
 
-        Route::post('account/registration/mobile/submit', [AccessController::class, 'registerMobile2']);
+        Route::post('account/registration/mobile/submit', [AccessController::class, 'registerMobile2'])->middleware('throttle:10,1');
         Route::post('restaurants/sector/{sector}', [MobileHomeController::class, 'listSector']);
         Route::post('restaurants/highlights/{highlights}', [MobileHomeController::class, 'list']);
         Route::post('checkout/address/cart/update/submit', [MobileCheckoutController::class, 'updateAddress']);

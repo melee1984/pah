@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 
+use App\Support\CustomerRegistrationRules;
 use App\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 
 class RegisterController extends Controller
@@ -14,20 +16,22 @@ class RegisterController extends Controller
 
    public function store(Request $request) 
    	{	
-	    $validatedData = $request->validate([
-			'firstname' => 'required|max:75',
-			'lastname' => 'required|max:75',
-	        'email' => 'required|max:75',
-	        'mobile' => 'required|max:25',
-	        'password' => 'required|max:30',
-	    ]);
+	    $validated = $request->validate([
+			'firstname' => CustomerRegistrationRules::name(),
+			'lastname' => CustomerRegistrationRules::name(),
+	        'email' => CustomerRegistrationRules::email(),
+	        'mobile' => CustomerRegistrationRules::mobile(),
+	        'password' => CustomerRegistrationRules::password(),
+	    ], CustomerRegistrationRules::messages());
+
+	    $input = CustomerRegistrationRules::normalized($validated);
 
 	    $user = User::create([
-	    	'firstname' => $request->input('firstname'),
-	    	'lastname' => $request->input('lastname'),
-	    	'email' => $request->input('email'), 
-	    	'mobile' => $request->input('mobile'),
-	    	'password' => Hash::make('admin123'),
+	    	'firstname' => $input['firstname'],
+	    	'lastname' => $input['lastname'],
+	    	'email' => $input['email'],
+	    	'mobile' => $input['mobile'],
+	    	'password' => Hash::make($validated['password']),
 	    	'api_token' => Str::random(80),
 			'ip_address' => \Request::ip()
 		]);

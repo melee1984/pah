@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\City;
 use App\Http\Controllers\Controller;
+use App\Support\CustomerRegistrationRules;
 use App\User;
 use Illuminate\Foundation\Auth\RegistersUsers;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -63,20 +64,20 @@ class RegisterController extends Controller implements HasMiddleware
     protected function validator(array $data)
     {
         return Validator::make($data, [
-            'firstname' => ['required', 'string', 'max:255'],
-            'lastname' => ['required', 'string', 'max:255'],
-            'mobile' => ['required', 'string', 'max:255'],
+            'firstname' => CustomerRegistrationRules::name(),
+            'lastname' => CustomerRegistrationRules::name(),
+            'mobile' => CustomerRegistrationRules::mobile(),
             'city' => [
                 'required',
                 'string',
                 'max:120',
                 Rule::exists('cities', 'name')->where('active', true),
             ],
-            'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
-            'password' => ['required', 'string', 'min:8'],
+            'email' => CustomerRegistrationRules::email(),
+            'password' => CustomerRegistrationRules::password(),
         ], [
             'city.exists' => 'Select an active city.',
-        ]);
+        ] + CustomerRegistrationRules::messages());
     }
 
     /**
@@ -86,13 +87,15 @@ class RegisterController extends Controller implements HasMiddleware
      */
     protected function create(array $data)
     {
+        $data = CustomerRegistrationRules::normalized($data);
+
         return User::create([
             'firstname' => $data['firstname'],
             'lastname' => $data['lastname'],
             'email' => $data['email'],
             'mobile' => $data['mobile'],
             'city' => $data['city'],
-            'ip_address' => $_SERVER['REMOTE_ADDR'],
+            'ip_address' => request()->ip(),
             'api_token' => Str::random(80),
             'password' => Hash::make($data['password']),
         ]);

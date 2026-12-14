@@ -27,7 +27,7 @@
               <input type="text" class="form-control" id="email" name="email" placeholder="Enter email address *" required v-model="field.email">
             </div>
             <div class="form-group">
-              <input type="text" class="form-control" id="password" name="password" placeholder="Enter your password *" required v-model="field.password"> 
+              <input type="password" class="form-control" id="password" name="password" placeholder="At least 8 characters, letters and numbers *" autocomplete="new-password" minlength="8" maxlength="72" required v-model="field.password"> 
             </div>
 
             <turnstile-widget ref="turnstile" v-model="turnstileToken" action="customer_register" />

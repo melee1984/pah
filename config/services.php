@@ -101,9 +101,21 @@ return [
     ],
 
     'semaphore' => [
+        'enabled' => env('SEMAPHORE_ENABLED', true),
+        // Regular messages (notices). Rate limited by Semaphore to 120/min.
         'url' => env('SEMAPHORE_API_URL', 'https://semaphore.co/api/v4/messages'),
+        // Dedicated OTP route: priority delivery, not rate limited, 2 credits per SMS.
+        'otp_url' => env('SEMAPHORE_OTP_URL', 'https://semaphore.co/api/v4/otp'),
         'key' => env('SEMAPHORE_API_KEY'),
         'sender' => env('SEMAPHORE_SENDER_NAME', 'PahatudFood'),
+        // Staff number that receives new-booking alerts; unset = no alerts.
+        'alert_number' => env('SEMAPHORE_ALERT_NUMBER'),
+        'timeout' => env('SEMAPHORE_TIMEOUT_SECONDS', 10),
+        // Spend guard: total SMS the app may send in a rolling 24 hours.
+        'daily_limit' => env('SEMAPHORE_DAILY_LIMIT', 500),
+        // Codes one email address or number may receive, whatever the purpose.
+        'per_destination_hourly' => env('OTP_PER_DESTINATION_HOURLY', 5),
+        'per_destination_daily' => env('OTP_PER_DESTINATION_DAILY', 10),
     ],
 
 ];
