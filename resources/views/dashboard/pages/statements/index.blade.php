@@ -26,7 +26,12 @@
             <div class="card admin-card dashboard-data-card mb-4">
                 <div class="admin-card-header">
                     <div><h2>2. Select orders</h2><p>@if($filters['merchant'] ?? null)Choose the records to snapshot into this merchant's statement.@else Select a merchant above before choosing orders.@endif</p></div>
-                    @if($filters['merchant'] ?? null)<label class="statement-select-all"><input type="checkbox" id="select-all-orders"> Select all on this page</label>@endif
+                    @if(($filters['merchant'] ?? null) && $orders->count())
+                        <label class="statement-select-all" for="select-all-orders">
+                            <input type="checkbox" id="select-all-orders">
+                            <span>Check all {{ $orders->count() }} {{ Str::plural('order', $orders->count()) }} on this page</span>
+                        </label>
+                    @endif
                 </div>
                 <div class="table-responsive">
                     <table class="table dashboard-data-table statement-order-table">
@@ -112,9 +117,23 @@ document.addEventListener('DOMContentLoaded', function () {
     dateRange.on('cancel.daterangepicker', function () { $(this).val(''); });
 
     const selectAll = document.getElementById('select-all-orders');
-    if (selectAll) selectAll.addEventListener('change', function () {
-        document.querySelectorAll('.statement-order-checkbox').forEach(function (checkbox) { checkbox.checked = selectAll.checked; });
-    });
+    const orderCheckboxes = Array.from(document.querySelectorAll('.statement-order-checkbox'));
+    const syncSelectAll = function () {
+        if (!selectAll) return;
+
+        const checkedCount = orderCheckboxes.filter(function (checkbox) { return checkbox.checked; }).length;
+        selectAll.checked = orderCheckboxes.length > 0 && checkedCount === orderCheckboxes.length;
+        selectAll.indeterminate = checkedCount > 0 && checkedCount < orderCheckboxes.length;
+    };
+
+    if (selectAll) {
+        selectAll.addEventListener('change', function () {
+            orderCheckboxes.forEach(function (checkbox) { checkbox.checked = selectAll.checked; });
+            selectAll.indeterminate = false;
+        });
+        orderCheckboxes.forEach(function (checkbox) { checkbox.addEventListener('change', syncSelectAll); });
+        syncSelectAll();
+    }
     const form = document.getElementById('statement-create-form');
     form.addEventListener('submit', function (event) {
         const count = document.querySelectorAll('.statement-order-checkbox:checked').length;
