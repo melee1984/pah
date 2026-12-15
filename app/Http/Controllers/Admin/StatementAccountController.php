@@ -6,9 +6,10 @@ use App\Http\Controllers\Controller;
 use App\LibraryStatus;
 use App\Model\Orders\Orders;
 use App\Partners;
-use App\StatementAccount;
 use App\Services\AdminCityScope;
+use App\Services\MerchantStatementAmounts;
 use App\Services\StatementPayments;
+use App\StatementAccount;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -172,7 +173,11 @@ class StatementAccountController extends Controller
                     'discount_amount' => $amount('discount'),
                     'total_amount' => $total,
                     'commission_amount' => $commission,
-                    'merchant_net_amount' => $total - $commission,
+                    'merchant_net_amount' => MerchantStatementAmounts::net(
+                        $total,
+                        $commission,
+                        $amount('delivery_fee'),
+                    ),
                 ] + $payment;
             });
 

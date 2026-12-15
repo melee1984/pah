@@ -65,7 +65,7 @@
         </table>
     </div>
     @if($statement->notes)<div class="statement-note"><strong>Note</strong><p>{{ $statement->notes }}</p></div>@endif
-    <div class="statement-summary-grid"><div><small>Gross order total</small><strong>₱{{ number_format($statement->total_amount, 2) }}</strong></div><div><small>Less Pahatud commission</small><strong>− ₱{{ number_format($statement->commission_amount, 2) }}</strong></div><div class="is-net"><small>Merchant net amount</small><strong>₱{{ number_format($statement->merchant_net_amount, 2) }}</strong></div></div>
+    <div class="statement-summary-grid"><div><small>Gross order total</small><strong>₱{{ number_format($statement->total_amount, 2) }}</strong></div><div><small>Less rider delivery fees</small><strong>− ₱{{ number_format($statement->delivery_fee_amount, 2) }}</strong></div><div><small>Less Pahatud commission</small><strong>− ₱{{ number_format($statement->commission_amount, 2) }}</strong></div><div class="is-net"><small>Merchant net amount</small><strong>₱{{ number_format($statement->merchant_net_amount, 2) }}</strong></div></div>
     <div class="statement-summary-grid" aria-label="Pahatud commission by payment type">
         @foreach(array_keys($paymentTypes) as $type)
             @if(in_array($type, ['cod', 'online'], true) || $commissionByType->has($type))

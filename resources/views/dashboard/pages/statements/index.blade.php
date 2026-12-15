@@ -70,7 +70,7 @@
                                 <td class="dashboard-money">₱{{ number_format($money('delivery_fee'), 2) }}</td>
                                 <td class="dashboard-money">₱{{ number_format($money('convenience_fee'), 2) }}</td>
                                 <td class="dashboard-money">₱{{ number_format($money('vat_amount'), 2) }}</td>
-                                <td class="dashboard-money"><strong>₱{{ number_format($money('total') - $money('total_comm'), 2) }}</strong></td>
+                                <td class="dashboard-money"><strong>₱{{ number_format(\App\Services\MerchantStatementAmounts::net($money('total'), $money('total_comm'), $money('delivery_fee')), 2) }}</strong></td>
                             </tr>
                         @empty
                             <tr><td colspan="13" class="dashboard-table-empty">No unprocessed completed orders match this search.</td></tr>

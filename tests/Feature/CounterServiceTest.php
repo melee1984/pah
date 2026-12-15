@@ -45,6 +45,7 @@ class CounterServiceTest extends TestCase
 
     public function test_pay_first_keeps_preparing_orders_live_until_served_and_preserves_receipt_status(): void
     {
+        $this->freezeSecond();
         $order = $this->diningOrder();
         $this->pay($order);
         $this->assertSame(1, DiningPayment::count());
