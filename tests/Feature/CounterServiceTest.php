@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\DiningPayment;
+use App\LibraryStatus;
 use App\Model\Orders\Orders;
 use App\Services\DiningRoom;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -154,6 +155,29 @@ class CounterServiceTest extends TestCase
         $this->assertNull($rows[$order->id]['placed_at']);
         $this->assertNull($rows[$order->id]['time_to_serve_seconds']);
         $this->assertNull($rows[$delivery->id]['served_at']);
+        $this->assertNull($rows[$delivery->id]['delivery_completed_at']);
         $this->assertNull($rows[$delivery->id]['time_to_serve_seconds']);
+    }
+
+    public function test_history_prefers_the_rider_completion_time_over_order_timestamps(): void
+    {
+        $delivery = $this->diningOrder();
+        $completedAt = now()->startOfSecond();
+        DB::table('cart')->where('id', $delivery->cart_id)->update(['fulfillment_type' => 'delivery', 'dining_table_id' => null]);
+        DB::table('order')->where('id', $delivery->id)->update([
+            'order_status_id' => LibraryStatus::STATUS_DELIVERED,
+            'delivered_at' => $completedAt->copy()->subMinute(),
+        ]);
+        DB::table('rider_api_deliveries')->insert([
+            'reference' => (string) Str::uuid(),
+            'legacy_order_id' => $delivery->id,
+            'current_state' => 'delivered',
+            'completed_at' => $completedAt,
+        ]);
+
+        $this->actingAs($this->accounts['owner'])->getJson('/merchant/staff/history')->assertOk()
+            ->assertJsonPath('orders.0.delivery_completed_at', $completedAt->toIso8601String())
+            ->assertJsonPath('orders.0.served_at', null)
+            ->assertJsonPath('orders.0.time_to_serve_seconds', null);
     }
 }

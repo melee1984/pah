@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\LibraryStatus;
 use App\Model\Cart;
 use App\Model\Orders\Orders;
+use App\Model\Rider\RiderApiDelivery;
 use App\PartnerLocationCheckoutOption;
 use App\PartnerLocationTable;
 use App\Partners;
@@ -205,7 +206,12 @@ class StaffController extends Controller
                 : 'TIMESTAMPDIFF(SECOND, submitted_at, delivered_at)';
             $query->orderByRaw($duration.' ASC')->orderBy('id');
         } else {
-            $query->latest('submitted_at')->latest('id');
+            $query->addSelect([
+                'rider_completed_at' => RiderApiDelivery::query()
+                    ->selectRaw('MAX(completed_at)')
+                    ->whereColumn('legacy_order_id', 'order.id')
+                    ->where('current_state', 'delivered'),
+            ])->latest('submitted_at')->latest('id');
         }
         $page = $query->paginate(30);
 

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\LibraryStatus;
 use App\Model\Cart;
 use App\Model\Orders\Orders;
 use App\PaymentMethod;
@@ -27,6 +28,9 @@ class StaffOrderPresenter
             ? Carbon::parse($order->delivered_at) : null;
         $seconds = $placed && $served && $served->greaterThanOrEqualTo($placed)
             ? (int) $placed->diffInSeconds($served) : null;
+        $deliveryCompleted = $cart->requiresDelivery() && in_array($statusId, LibraryStatus::COMPLETED_STATUSES, true)
+            ? ($order->rider_completed_at ?? $order->orderprocess->where('status_id', LibraryStatus::STATUS_DELIVERED)->min('created_at'))
+            : null;
         $payment = $round?->bill?->payment;
 
         return [
@@ -37,6 +41,7 @@ class StaffOrderPresenter
             'notes' => $cart->notes, 'source' => $cart->order_source,
             'created' => $placed?->toIso8601String(), 'placed_at' => $placed?->toIso8601String(),
             'served_at' => $served?->toIso8601String(), 'paid_at' => $payment?->created_at?->toIso8601String(),
+            'delivery_completed_at' => $deliveryCompleted ? Carbon::parse($deliveryCompleted)->toIso8601String() : null,
             'time_to_serve_seconds' => $seconds,
             'status_id' => $statusId,
             'status' => match ($statusId) {
