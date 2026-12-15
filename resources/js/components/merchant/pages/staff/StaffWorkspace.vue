@@ -129,8 +129,22 @@ export default {
     pageTitle() { return {history: 'Order history & serving times', pos: 'New POS order', overview: 'Cashier Dashboard', tables: 'Table management', orders: 'Live orders', payments: 'Payments & bills', kitchen: 'Kitchen Display'}[this.view]; },
     openTickets() { return this.data.orders.filter(o => ['new', 'preparing', 'ready'].includes(o.status)); },
     readyTickets() { return this.openTickets.filter(o => o.status === 'ready'); },
-    kitchenTickets() { return this.data.orders.filter(o => ['new', 'preparing', 'ready', 'served'].includes(o.status) && !(o.paid && o.status === 'served') && (this.kitchenTable === 'all' || String(o.table_id) === this.kitchenTable)); },
-    kitchenTables() { return [...new Map(this.data.orders.filter(o => o.table_id && ['new', 'preparing', 'ready', 'served'].includes(o.status) && !(o.paid && o.status === 'served')).map(o => [o.table_id, {id: o.table_id, name: o.table_name}])).values()]; },
+    kitchenQueue() {
+      return this.data.orders.filter(order => {
+        if (order.status === 'served') {
+          return !order.paid && ['dine_in', 'pickup'].includes(order.type);
+        }
+        return ['new', 'preparing', 'ready'].includes(order.status);
+      });
+    },
+    kitchenTickets() {
+      return this.kitchenQueue.filter(order => this.kitchenTable === 'all' || String(order.table_id) === this.kitchenTable);
+    },
+    kitchenTables() {
+      const tables = this.kitchenQueue.filter(order => order.table_id)
+        .map(order => [order.table_id, {id: order.table_id, name: order.table_name}]);
+      return [...new Map(tables).values()];
+    },
     preparationItems() { return this.kitchenTickets.filter(o => ['new', 'preparing'].includes(o.status)).reduce((n, o) => n + this.itemCount(o), 0); },
     filteredTables() { return this.data.tables.filter(t => (this.tableFilter === 'all' || (this.tableFilter === 'occupied' ? this.tableOrders(t.id).length : !this.tableOrders(t.id).length)) && t.name.toLowerCase().includes(this.query.toLowerCase())); },
     filteredOrders() { return this.data.orders.filter(o => this.orderFilter === 'all' || this.orderFilter === o.status).slice().reverse(); },
