@@ -18,6 +18,7 @@ use App\LibraryStatus;
 use App\Services\RiderOfferDispatcher;
 use App\Services\RiderDispatchStatus;
 use App\Services\AdminCityScope;
+use App\Services\MerchantStatementAmounts;
 use Carbon\Carbon;
 
 use App\PushNotification;
@@ -253,15 +254,22 @@ class OrderController extends Controller
             $order->cart->cartItemVariance();
 
             $qty+= (int)$summary['qty'];
-            $fee += $number($summary['delivery_fee']);
+            $deliveryFee = $number($summary['delivery_fee']);
+            $orderTotal = $number($summary['total']);
+            $commission = $number($summary['total_comm']);
+            $net = MerchantStatementAmounts::net($orderTotal, $commission, $deliveryFee);
+
+            $fee += $deliveryFee;
             $convenienceFee += $number($summary['convenience_fee']);
             $vat += $number($summary['vat_amount']);
             $sub_total += $number($summary['sub_total']);
-            $total += $number($summary['total']);
+            $total += $orderTotal;
             $discount += $number($summary['discount']);
-            $total_comm += $number($summary['total_comm']);
-            $total_net += $number($summary['total']) - $number($summary['total_comm']);
+            $total_comm += $commission;
+            $total_net += $net;
 
+            $summary['gross'] = number_format(MerchantStatementAmounts::gross($orderTotal, $deliveryFee), 2);
+            $summary['net'] = number_format($net, 2);
             $order->summary = $summary;
         }
 
@@ -272,6 +280,7 @@ class OrderController extends Controller
         $totalSummary['discount'] = number_format($discount,2);
         $totalSummary['sub_total'] = number_format($sub_total,2);
         $totalSummary['total'] = number_format($total,2);
+        $totalSummary['gross'] = number_format(MerchantStatementAmounts::gross($total, $fee), 2);
         $totalSummary['total_comm'] = number_format($total_comm,2);
         $totalSummary['total_net'] = number_format($total_net,2);
         

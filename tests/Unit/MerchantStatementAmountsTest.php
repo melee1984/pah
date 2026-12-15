@@ -7,6 +7,14 @@ use PHPUnit\Framework\TestCase;
 
 class MerchantStatementAmountsTest extends TestCase
 {
+    public function test_merchant_gross_excludes_rider_delivery_fee(): void
+    {
+        $this->assertSame(1000.0, MerchantStatementAmounts::gross(
+            total: 1050,
+            deliveryFee: 50,
+        ));
+    }
+
     public function test_merchant_net_excludes_rider_delivery_fee(): void
     {
         $this->assertSame(850.0, MerchantStatementAmounts::net(

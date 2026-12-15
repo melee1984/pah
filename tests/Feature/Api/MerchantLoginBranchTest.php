@@ -425,12 +425,15 @@ class MerchantLoginBranchTest extends TestCase
             $table->unsignedBigInteger('cart_id');
             $table->unsignedBigInteger('order_status_id');
             $table->timestamp('submitted_at')->nullable();
+            $table->timestamp('delivered_at')->nullable();
+            $table->timestamp('updated_at')->nullable();
         });
         Schema::create('cart', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('partner_id');
             $table->unsignedBigInteger('partner_location_address_id');
             $table->string('order_no');
+            $table->decimal('delivery_fee', 10, 2)->default(0);
         });
         Schema::create('cart_details', function (Blueprint $table) {
             $table->id();
@@ -439,6 +442,7 @@ class MerchantLoginBranchTest extends TestCase
             $table->unsignedInteger('qty');
             $table->decimal('price', 10, 2);
             $table->decimal('price_comm_total', 10, 2);
+            $table->text('variance_content')->default('a:0:{}');
         });
         Schema::create('products', function (Blueprint $table) {
             $table->id();
@@ -466,13 +470,18 @@ class MerchantLoginBranchTest extends TestCase
             DB::table('cart')->insert([
                 'id' => $id, 'partner_id' => $partner,
                 'partner_location_address_id' => $location, 'order_no' => 'PH-'.$id,
+                'delivery_fee' => match ($id) {
+                    1 => 50.25,
+                    2 => 0,
+                    default => 100,
+                },
             ]);
             DB::table('cart_details')->insert([
                 'cart_id' => $id, 'qty' => 1, 'price' => $price, 'price_comm_total' => $commission,
             ]);
             DB::table('order')->insert([
                 'id' => $id, 'partner_id' => $partner, 'cart_id' => $id,
-                'order_status_id' => $status, 'submitted_at' => $submittedAt,
+                'order_status_id' => $status, 'submitted_at' => $submittedAt ? $submittedAt.' 12:00:00' : null,
             ]);
         }
 
@@ -489,6 +498,7 @@ class MerchantLoginBranchTest extends TestCase
             'grossRevenue' => 315,
             'commission' => 37.75,
             'netRevenue' => 277.25,
+            'deliveryFees' => 50.25,
             'awaitingStatementOrders' => 2,
         ], $mobile);
 
@@ -497,6 +507,26 @@ class MerchantLoginBranchTest extends TestCase
             ->assertOk()
             ->json('record');
         $this->assertSame($mobile, array_intersect_key($web, $mobile));
+
+        Schema::create('cart_user_address', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('cart_id');
+        });
+        foreach (['library_status', 'library_booking_status'] as $statusTable) {
+            Schema::create($statusTable, function (Blueprint $table) {
+                $table->id();
+            });
+        }
+
+        $this->postJson('/api/merchant/order/search/list', [
+            'dateFilter' => '2026-01-01 00:00:00 - 2026-01-01 23:59:59',
+        ])->assertOk()
+            ->assertJsonPath('totalSummary.total', '155.25')
+            ->assertJsonPath('totalSummary.fee', '50.25')
+            ->assertJsonPath('totalSummary.gross', '105.00')
+            ->assertJsonPath('totalSummary.total_net', '92.50')
+            ->assertJsonPath('orders.0.summary.gross', '105.00')
+            ->assertJsonPath('orders.0.summary.net', '92.50');
     }
 
     private function postMerchantLogin(array $overrides = [], ?User $user = null)

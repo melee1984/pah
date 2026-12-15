@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use App\Model\Orders\Orders;
 use App\Model\Cart;
 use App\LibraryStatus;
+use App\Services\MerchantStatementAmounts;
 use Carbon\Carbon;
 use Auth;
 use Illuminate\Support\Facades\DB;
@@ -208,16 +209,22 @@ class OrderController extends Controller
             $order->cart->cartItemVariance();
 
             $qty+= (int)$summary['qty'];
-            $fee += $number($summary['delivery_fee']);
+            $deliveryFee = $number($summary['delivery_fee']);
+            $orderTotal = $number($summary['total']);
+            $commission = $number($summary['total_comm']);
+            $net = MerchantStatementAmounts::net($orderTotal, $commission, $deliveryFee);
+
+            $fee += $deliveryFee;
             $convenienceFee += $number($summary['convenience_fee']);
             $vat += $number($summary['vat_amount']);
             $sub_total += $number($summary['sub_total']);
-            $total += $number($summary['total']);
+            $total += $orderTotal;
             $discount += $number($summary['discount']);
-            $total_comm += $number($summary['total_comm']);
-            $total_net += $number($summary['total']) - $number($summary['total_comm']);
+            $total_comm += $commission;
+            $total_net += $net;
 
-            $summary['net'] = number_format($number($summary['total']) - $number($summary['total_comm']), 2);
+            $summary['gross'] = number_format(MerchantStatementAmounts::gross($orderTotal, $deliveryFee), 2);
+            $summary['net'] = number_format($net, 2);
             $order->summary = $summary;
         }
 
@@ -228,6 +235,7 @@ class OrderController extends Controller
         $totalSummary['discount'] = number_format($discount,2);
         $totalSummary['sub_total'] = number_format($sub_total,2);
         $totalSummary['total'] = number_format($total,2);
+        $totalSummary['gross'] = number_format(MerchantStatementAmounts::gross($total, $fee), 2);
         $totalSummary['total_comm'] = number_format($total_comm,2);
         $totalSummary['total_net'] = number_format($total_net,2);
         
@@ -275,18 +283,22 @@ class OrderController extends Controller
 
         $ordersToPrice = $awaitingSoaOnly ? $awaitingStatement : $completed;
         $ordersToPrice->load('cart.details');
-        $ordersToPrice->each(function ($order) {
+        $number = fn ($value) => (float) str_replace(',', '', (string) $value);
+        $ordersToPrice->each(function ($order) use ($number) {
             $summary = $order->cart ? $order->cart->cartItemSummary() : [];
-            $order->dashboard_total = (float) str_replace(',', '', (string) ($summary['total'] ?? 0));
-            $order->dashboard_commission = (float) str_replace(',', '', (string) ($summary['total_comm'] ?? 0));
+            $order->dashboard_total = $number($summary['total'] ?? 0);
+            $order->dashboard_commission = $number($summary['total_comm'] ?? 0);
+            $order->dashboard_delivery_fee = $number($summary['delivery_fee'] ?? 0);
         });
 
-        $grossRevenue = (float) $awaitingStatement->sum('dashboard_total');
+        $orderTotal = (float) $awaitingStatement->sum('dashboard_total');
         $commission = (float) $awaitingStatement->sum('dashboard_commission');
+        $deliveryFees = round((float) $awaitingStatement->sum('dashboard_delivery_fee'), 2);
         $awaitingSoa = [
-            'grossRevenue' => $grossRevenue,
+            'grossRevenue' => MerchantStatementAmounts::gross($orderTotal, $deliveryFees),
             'commission' => $commission,
-            'netRevenue' => $grossRevenue - $commission,
+            'netRevenue' => MerchantStatementAmounts::net($orderTotal, $commission, $deliveryFees),
+            'deliveryFees' => $deliveryFees,
             'awaitingStatementOrders' => $awaitingStatement->count(),
         ];
 

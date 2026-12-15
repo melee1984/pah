@@ -52,7 +52,7 @@
           <div class="merchant-help-section-head"><span>05</span><div><h2>Sales &amp; payouts</h2><p>Read sales figures and keep payout information accurate.</p></div></div>
           <div class="merchant-help-questions">
             <details open><summary>Where can I review sales?</summary><p>Open the <a href="{{ route('merchant.dashboard.report.salestoday') }}">Sales report</a> to review order totals, discounts, Pahatud commission, and estimated merchant net amounts for the selected period.</p></details>
-            <details><summary>Why can gross sales differ from the payout amount?</summary><p>Gross sales are the order value before applicable discounts, commissions, adjustments, refunds, or reversals. The estimated merchant net reflects the amounts assigned to the restaurant after those entries.</p></details>
+            <details><summary>Why can gross sales differ from the payout amount?</summary><p>Gross sales exclude rider delivery fees but are shown before Pahatud commission, adjustments, refunds, or reversals. The estimated merchant net reflects the amounts assigned to the restaurant after those entries.</p></details>
             <details><summary>How are payout questions handled?</summary><p>Pahatud operations coordinates merchant payouts using the account name and details saved with the application. Contact support if the account information changes or if a paid amount needs clarification.</p></details>
           </div>
         </section>

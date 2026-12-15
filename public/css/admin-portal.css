@@ -278,6 +278,7 @@ body.pahatud-admin {
 .dashboard-finance-strip { background: var(--admin-ink); border-radius: 14px; color: #fff; display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px; overflow: hidden; padding: 5px; }
 .dashboard-finance-strip > div { border-right: 1px solid rgba(255,255,255,.11); padding: 16px 20px; }
 .dashboard-finance-strip > div:last-child { border-right: 0; }
+.dashboard-finance-strip.merchant-finance-strip { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .dashboard-finance-strip small { color: #aeb4b6; display: block; font-size: 9px; font-weight: 800; letter-spacing: .4px; margin-bottom: 4px; text-transform: uppercase; }
 .dashboard-finance-strip strong { font-family: 'Manrope', sans-serif; font-size: 17px; }
 .dashboard-finance-strip em { color: #aeb4b6; display: block; font-size: 11px; font-style: normal; margin-top: 3px; }
@@ -624,6 +625,7 @@ a.dashboard-availability-row:hover { color: var(--admin-ink); text-decoration: n
     .dashboard-filter-bar, .dashboard-filter-bar.sales-order-filter-bar { grid-template-columns: 1fr; }
     .dashboard-overview-grid, .dashboard-widget-grid { grid-template-columns: 1fr; }
     .dashboard-finance-strip, .dashboard-quick-stats { grid-template-columns: repeat(2, 1fr); }
+    .dashboard-finance-strip.merchant-finance-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dashboard-finance-strip > div:nth-child(2) { border-right: 0; }
     .dashboard-destination-grid { grid-template-columns: 1fr; }
     .merchant-dashboard-grid, .merchant-user-layout { grid-template-columns: 1fr; }
@@ -655,6 +657,7 @@ a.dashboard-availability-row:hover { color: var(--admin-ink); text-decoration: n
     .dashboard-pagination-buttons button { flex: 1; }
     .dashboard-card-toolbar { align-items: stretch; flex-direction: column; }
     .dashboard-finance-strip, .dashboard-quick-stats { grid-template-columns: 1fr; }
+    .dashboard-finance-strip.merchant-finance-strip { grid-template-columns: 1fr; }
     .dashboard-finance-strip > div { border-bottom: 1px solid rgba(255,255,255,.11); border-right: 0; }
     .dashboard-finance-strip > div:last-child { border-bottom: 0; }
     .dashboard-chart { gap: 5px; padding-left: 12px; padding-right: 12px; }

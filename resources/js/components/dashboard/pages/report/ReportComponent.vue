@@ -14,7 +14,7 @@
     <div v-if="loading" class="dashboard-loading"><i class="fas fa-circle-notch fa-spin"></i> Loading sales report…</div>
     <div v-else class="table-responsive">
       <table class="table dashboard-data-table dashboard-report-table">
-        <thead><tr><th>Date/time</th><th>Merchant</th><th>Order</th><th>Order option</th><th>Qty</th><th>Sub total</th><th>Convenience fee</th><th>VAT</th><th>Delivery fee</th><th>Discount</th><th>Total</th><th>Commission</th><th>Net</th><th>Rider</th><th>Status</th></tr></thead>
+        <thead><tr><th>Date/time</th><th>Merchant</th><th>Order</th><th>Order option</th><th>Qty</th><th>Sub total</th><th>Convenience fee</th><th>VAT</th><th>Delivery fee</th><th>Discount</th><th>Total gross</th><th>Commission</th><th>Merchant net</th><th>Rider</th><th>Status</th></tr></thead>
         <tbody>
           <tr v-for="order in paginatedOrders" :key="order.id">
             <td>{{ order.submitted_date }}</td>
@@ -27,16 +27,16 @@
             <td><span class="dashboard-money">₱{{ order.summary.vat_amount }}</span></td>
             <td><span v-if="fulfillmentTypeFor(order) === 'delivery'" class="dashboard-money">₱{{ order.summary.delivery_fee }}</span><span v-else class="text-muted">—</span></td>
             <td><span class="dashboard-money">{{ Number(order.summary.discount) > 0 ? '₱' + order.summary.discount : '—' }}</span></td>
-            <td><span class="dashboard-money">₱{{ order.summary.total }}</span></td>
+            <td><span class="dashboard-money">₱{{ order.summary.gross }}</span></td>
             <td><span class="dashboard-money">₱{{ order.summary.total_comm }}</span></td>
-            <td><span class="dashboard-money">₱{{ netAmount(order) }}</span></td>
+            <td><span class="dashboard-money">₱{{ order.summary.net }}</span></td>
             <td>{{ fulfillmentTypeFor(order) === 'delivery' ? (order.rider ? order.rider.name : 'Not assigned') : 'Not required' }}</td>
             <td><span v-if="order.status" class="dashboard-status-pill">{{ order.status.title }}</span></td>
           </tr>
           <tr v-if="!paginatedOrders.length"><td colspan="15" class="dashboard-table-empty">No sales records found for this filter.</td></tr>
         </tbody>
         <tfoot v-if="orders.length">
-          <tr><td colspan="4"><strong>Filtered totals</strong></td><td>{{ summary.qty }}</td><td>₱{{ summary.sub_total }}</td><td>₱{{ summary.convenience_fee }}</td><td>₱{{ summary.vat_amount }}</td><td>₱{{ summary.fee }}</td><td>₱{{ summary.discount }}</td><td>₱{{ summary.total }}</td><td>₱{{ summary.total_comm }}</td><td>₱{{ summary.total_net }}</td><td colspan="2"></td></tr>
+          <tr><td colspan="4"><strong>Filtered totals</strong></td><td>{{ summary.qty }}</td><td>₱{{ summary.sub_total }}</td><td>₱{{ summary.convenience_fee }}</td><td>₱{{ summary.vat_amount }}</td><td>₱{{ summary.fee }}</td><td>₱{{ summary.discount }}</td><td>₱{{ summary.gross }}</td><td>₱{{ summary.total_comm }}</td><td>₱{{ summary.total_net }}</td><td colspan="2"></td></tr>
         </tfoot>
       </table>
     </div>
@@ -49,7 +49,7 @@ export default {
   data() {
     return {
       orders: [],
-      summary: { qty: 0, sub_total: 0, convenience_fee: 0, vat_amount: 0, discount: 0, fee: 0, total: 0, total_comm: 0, total_net: 0 },
+      summary: { qty: 0, sub_total: 0, convenience_fee: 0, vat_amount: 0, discount: 0, fee: 0, gross: 0, total_comm: 0, total_net: 0 },
       partners: [],
       merchant: '',
       fulfillmentType: '',
@@ -89,13 +89,6 @@ export default {
     },
     isQrOrder(order) {
       return order?.cart?.order_source === 'qr_ordering';
-    },
-    number(value) {
-      const parsed = Number(String(value ?? 0).replace(/,/g, ''));
-      return Number.isFinite(parsed) ? parsed : 0;
-    },
-    netAmount(order) {
-      return (this.number(order?.summary?.total) - this.number(order?.summary?.total_comm)).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     },
     loadReport(payload) {
       this.loading = true;

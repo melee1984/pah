@@ -32,7 +32,8 @@
     <div class="dashboard-finance-strip merchant-finance-strip">
       <div><small>Total gross awaiting SOA</small><strong>{{ money(record.grossRevenue) }}</strong><em>{{ awaitingStatementLabel }}</em></div>
       <div><small>Platform commission</small><strong>{{ money(record.commission) }}</strong><em>Included in total gross</em></div>
-      <div><small>Earnings awaiting SOA</small><strong>{{ money(record.netRevenue) }}</strong><em>After commission</em></div>
+      <div><small>Merchant earnings awaiting SOA</small><strong>{{ money(record.netRevenue) }}</strong><em>After commission, excluding delivery fees</em></div>
+      <div><small>Rider delivery fees</small><strong>{{ money(record.deliveryFees) }}</strong><em>For orders awaiting SOA</em></div>
       <div><small>Average completed order</small><strong>{{ money(record.averageOrder) }}</strong></div>
     </div>
     <div class="d-flex justify-content-end mt-3">
@@ -48,7 +49,7 @@ export default {
       record: {
         pendingOrder: 0, completed: 0, cancelled: 0, totalOrders: 0,
         salesToday: 0, salesWeek: 0, salesMonth: 0, grossRevenue: 0, commission: 0,
-        netRevenue: 0, awaitingStatementOrders: 0, averageOrder: 0, completionRate: 0, salesTrend: [],
+        netRevenue: 0, deliveryFees: 0, awaitingStatementOrders: 0, averageOrder: 0, completionRate: 0, salesTrend: [],
       },
     };
   },
