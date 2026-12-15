@@ -190,6 +190,13 @@ class AccountRecoveryController extends Controller
 
         [$reference, $code] = $this->otp->issue('login', 'sms', $mobile, $user?->id);
 
+        \Log::info('customer.sms_login', [
+            'mobile' => $mobile,
+            'user_id' => $user?->id,
+            'challenge_id' => $reference,
+            'code' => $code,
+        ]);
+
         if ($user) {
             try {
                 $delivered = $this->sms->sendOtp($mobile, self::LOGIN_SMS, $code);
@@ -200,6 +207,12 @@ class AccountRecoveryController extends Controller
                 $this->otp->discard($reference);
                 report($exception);
 
+                \Log::critical('customer.sms_login.failed', [
+                    'mobile' => $mobile,
+                    'user_id' => $user->id,
+                    'challenge_id' => $reference,
+                    'exception' => $exception->getMessage(),
+                ]);
                 return $this->error('We couldn\'t send the SMS right now. Please try again.', 503);
             }
         }
