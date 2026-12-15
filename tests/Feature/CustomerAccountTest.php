@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -117,6 +118,16 @@ class CustomerAccountTest extends TestCase
         $this->get('/login')->assertRedirect(route('profile.dashboard'));
     }
 
+    public function test_customer_can_login_with_mobile_number_in_common_formats(): void
+    {
+        foreach (['09171234567', '+63 917 123 4567'] as $mobile) {
+            $this->post('/login/submit', ['login' => $mobile, 'password' => 'secret-password'])
+                ->assertRedirect(route('profile.dashboard'));
+            $this->assertAuthenticatedAs($this->customer);
+            Auth::logout();
+        }
+    }
+
     public function test_modal_login_uses_same_web_account(): void
     {
         $this->postJson('/api/login/submit', ['email' => $this->customer->email, 'password' => 'secret-password'])->assertOk()->assertJsonPath('status', 1)->assertJsonPath('redirectURL', route('profile.dashboard'));
@@ -127,7 +138,7 @@ class CustomerAccountTest extends TestCase
 
     public function test_bad_password_does_not_authenticate(): void
     {
-        $this->postJson('/login/submit', ['email' => $this->customer->email, 'password' => 'wrong-password'])->assertUnprocessable()->assertJsonValidationErrors('email');
+        $this->postJson('/login/submit', ['login' => $this->customer->email, 'password' => 'wrong-password'])->assertUnprocessable()->assertJsonValidationErrors('login');
         $this->assertGuest();
     }
 

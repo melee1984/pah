@@ -171,7 +171,7 @@ class AccountRecoveryController extends Controller
             return $this->error('Enter a valid Philippine mobile number.', 422);
         }
 
-        if (! $this->sms->isAvailable()) {
+        if (! $this->sms->isOtpAvailable()) {
             return $this->error('SMS codes are not available right now. Please try again later.', 503);
         }
 

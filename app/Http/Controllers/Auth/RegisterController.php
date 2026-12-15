@@ -74,7 +74,7 @@ class RegisterController extends Controller implements HasMiddleware
                 Rule::exists('cities', 'name')->where('active', true),
             ],
             'email' => CustomerRegistrationRules::email(),
-            'password' => CustomerRegistrationRules::password(),
+            'password' => array_merge(CustomerRegistrationRules::password(), ['confirmed']),
         ], [
             'city.exists' => 'Select an active city.',
         ] + CustomerRegistrationRules::messages());

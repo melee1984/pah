@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Customer;
 use App\Http\Controllers\Controller;
 use App\Model\Cart;
 use App\Model\Orders\Orders;
+use App\Support\CustomerLogin;
 use App\SupportTicket;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -20,11 +22,23 @@ class AccountController extends Controller
 
     public function login(Request $request)
     {
-        $credentials = $request->validate(['email' => 'required|email', 'password' => 'required|string']);
+        $errorKey = $request->has('login') ? 'login' : ($request->has('mobile') ? 'mobile' : 'email');
+        $identifier = $request->input('login', $request->input('email', $request->input('mobile')));
+        $request->merge(['login' => $identifier]);
+        $request->validate([
+            'login' => ['required', 'string', 'max:255'],
+            'password' => ['required', 'string'],
+        ], [
+            'login.required' => 'Enter your email address or mobile number.',
+        ]);
+
         $guestSession = $request->session()->getId();
-        if (! Auth::guard('web')->attempt($credentials, $request->boolean('remember'))) {
-            throw ValidationException::withMessages(['email' => 'Your email or password is incorrect.']);
+        $user = CustomerLogin::find($identifier);
+        if (! $user || ! Hash::check($request->input('password'), $user->password)) {
+            throw ValidationException::withMessages([$errorKey => 'Your email, mobile number, or password is incorrect.']);
         }
+
+        Auth::guard('web')->login($user, $request->boolean('remember'));
         $request->session()->regenerate();
         // Keep the guest basket attached to the same customer after session rotation.
         Cart::where('session_id', $guestSession)

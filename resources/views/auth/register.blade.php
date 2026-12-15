@@ -46,7 +46,7 @@
                                     </span>
                                     @enderror
 
-                                     <input id="mobile" type="text" class=" @error('mobile') is-invalid @enderror" name="mobile" value="{{ old('mobile') }}" required autocomplete="mobile" autofocus placeholder="Mobile Number*">
+                                     <input id="mobile" type="tel" class=" @error('mobile') is-invalid @enderror" name="mobile" value="{{ old('mobile') }}" required autocomplete="tel" inputmode="tel" placeholder="Mobile Number (e.g. 09171234567) *">
                                      @error('mobile')
                                     <span class="invalid-feedback" role="alert">
                                         <strong>{{ $message }}</strong>
@@ -80,6 +80,8 @@
                                             <strong>{{ $message }}</strong>
                                         </span>
                                     @enderror
+
+                                    <input id="password_confirmation" type="password" class="form-control" name="password_confirmation" required autocomplete="new-password" placeholder="Confirm Password *">
 
                                     @include('components.turnstile', ['action' => 'customer_register'])
 

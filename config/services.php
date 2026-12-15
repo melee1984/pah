@@ -102,10 +102,11 @@ return [
 
     'semaphore' => [
         'enabled' => env('SEMAPHORE_ENABLED', true),
+        'otp_test_mode' => env('SEMAPHORE_OTP_TEST_MODE', false),
         // Regular messages (notices). Rate limited by Semaphore to 120/min.
-        'url' => env('SEMAPHORE_API_URL', 'https://semaphore.co/api/v4/messages'),
+        'url' => env('SEMAPHORE_API_URL', 'https://api.semaphore.co/api/v4/messages'),
         // Dedicated OTP route: priority delivery, not rate limited, 2 credits per SMS.
-        'otp_url' => env('SEMAPHORE_OTP_URL', 'https://semaphore.co/api/v4/otp'),
+        'otp_url' => env('SEMAPHORE_OTP_URL', 'https://api.semaphore.co/api/v4/otp'),
         'key' => env('SEMAPHORE_API_KEY'),
         'sender' => env('SEMAPHORE_SENDER_NAME', 'PahatudFood'),
         // Staff number that receives new-booking alerts; unset = no alerts.

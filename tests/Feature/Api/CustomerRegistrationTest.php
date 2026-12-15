@@ -84,6 +84,8 @@ class CustomerRegistrationTest extends TestCase
             ->assertJsonStructure(['access_token']);
 
         $user = User::firstWhere('email', 'juan@example.com');
+        $this->assertSame('Juan', $user->firstname);
+        $this->assertSame('Dela Cruz', $user->lastname);
         $this->assertTrue(Hash::check('pahatud2026', $user->password));
     }
 
@@ -120,6 +122,20 @@ class CustomerRegistrationTest extends TestCase
         ]), self::HEADERS)->assertJsonValidationErrorFor('mobile', 'message');
 
         $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_app_customer_can_login_with_registered_mobile_and_password(): void
+    {
+        $this->existingCustomer();
+
+        $this->postJson('/api/mobile/account/login', [
+            'login' => '0917-123-4567',
+            'password' => 'secret123',
+        ], self::HEADERS)
+            ->assertOk()
+            ->assertJsonPath('status', 1)
+            ->assertJsonPath('email', 'Mira@Example.com')
+            ->assertJsonStructure(['access_token']);
     }
 
     public function test_quick_app_registration_is_validated(): void

@@ -34,6 +34,17 @@ class SemaphoreSms
             && (bool) config('services.semaphore.key');
     }
 
+    public function isOtpAvailable(): bool
+    {
+        return $this->usesTestOtp() || $this->isAvailable();
+    }
+
+    private function usesTestOtp(): bool
+    {
+        return app()->environment('local')
+            && filter_var(config('services.semaphore.otp_test_mode', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
     /**
      * Sends a one-time code. [template] must contain "{otp}". Returns the
      * code the recipient actually received: Semaphore is asked to use [code],
@@ -44,6 +55,10 @@ class SemaphoreSms
      */
     public function sendOtp(string $number, string $template, string $code): string
     {
+        if ($this->usesTestOtp()) {
+            return '123456';
+        }
+
         $first = $this->post(config('services.semaphore.otp_url'), [
             'number' => $number,
             'message' => $template,

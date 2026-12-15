@@ -30,9 +30,9 @@
                 @endif
                 <form method="POST" action="{{ route('login.submit') }}">
                     @csrf
-                    <label for="email">Email address</label>
-                    <input id="email" type="email" name="email" value="{{ old('email') }}" required autocomplete="email" placeholder="you@example.com" @error('email') aria-invalid="true" aria-describedby="email-error" @enderror>
-                    @error('email')<p id="email-error" class="customer-auth-error" role="alert">{{ $message }}</p>@enderror
+                    <label for="login">Email address or mobile number</label>
+                    <input id="login" type="text" name="login" value="{{ old('login', old('email')) }}" required autocomplete="username" inputmode="text" placeholder="you@example.com or 09171234567" @error('login') aria-invalid="true" aria-describedby="login-error" @enderror>
+                    @error('login')<p id="login-error" class="customer-auth-error" role="alert">{{ $message }}</p>@enderror
                     <label for="password">Password</label>
                     <input id="password" type="password" name="password" required autocomplete="current-password" placeholder="Enter your password" @error('password') aria-invalid="true" aria-describedby="password-error" @enderror>
                     @error('password')<p id="password-error" class="customer-auth-error" role="alert">{{ $message }}</p>@enderror

@@ -288,6 +288,41 @@ class CustomerAccountRecoveryTest extends TestCase
         ], self::HEADERS)->assertStatus(422);
     }
 
+    public function test_local_sms_test_mode_accepts_the_fixed_code_without_contacting_semaphore(): void
+    {
+        $this->app->instance('env', 'local');
+        config([
+            'services.semaphore.otp_test_mode' => true,
+            'services.semaphore.key' => null,
+        ]);
+        $this->customer();
+
+        $challengeId = $this->postJson('/api/mobile/account/phone/otp', [
+            'mobile' => '09171234567',
+        ], self::HEADERS)->assertStatus(202)->json('challenge_id');
+
+        $this->postJson('/api/mobile/account/phone/login', [
+            'challenge_id' => $challengeId,
+            'mobile' => '09171234567',
+            'code' => '123456',
+        ], self::HEADERS)->assertOk();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_production_ignores_the_sms_test_mode_setting(): void
+    {
+        $this->app->instance('env', 'production');
+        config(['services.semaphore.otp_test_mode' => true]);
+        $this->customer();
+
+        $this->postJson('/api/mobile/account/phone/otp', [
+            'mobile' => '09171234567',
+        ], self::HEADERS)->assertStatus(202);
+
+        Http::assertSentCount(1);
+    }
+
     public function test_phone_code_is_bound_to_the_number_it_was_sent_to(): void
     {
         $this->customer();

@@ -19,6 +19,7 @@ use Auth;
 use URL;
 use App\Model\Cart;
 use App\Support\CustomerRegistrationRules;
+use App\Support\CustomerLogin;
 use App\Support\MerchantStaffRoles;
 
 class AccessController extends Controller
@@ -52,8 +53,10 @@ class AccessController extends Controller
   public function login(Request $request)
   { 
     // Validations
+    $identifier = $request->input('login', $request->input('email', $request->input('mobile')));
+    $request->merge(['login' => $identifier]);
     $rules = [
-      'email'=>'required|email',
+      'login'=>'required|string|max:255',
       'password'=>'required|min:6'
     ];
 
@@ -70,7 +73,7 @@ class AccessController extends Controller
       
     } else {
       // Fetch User
-      $user = User::where('email',$request->email)->first();
+      $user = CustomerLogin::find($identifier);
       
       if($user) {
 
@@ -97,7 +100,7 @@ class AccessController extends Controller
           
           // Update Token
           $postArray = ['api_token' => $this->apiToken];
-          $login = User::where('email',$request->email)->update($postArray);
+          $login = $user->update($postArray);
 
           if($login) {
             return response()->json([

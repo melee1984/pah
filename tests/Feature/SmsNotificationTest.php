@@ -50,6 +50,25 @@ class SmsNotificationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_sms_test_command_sends_to_its_default_number(): void
+    {
+        $this->artisan('sms:send-test')
+            ->expectsOutput('Semaphore accepted the test SMS for 09162986547.')
+            ->assertSuccessful();
+
+        Http::assertSent(fn ($request) => $request['number'] === '09162986547'
+            && $request['message'] === 'This is a test SMS from Pahatud.');
+    }
+
+    public function test_sms_test_command_rejects_an_invalid_number(): void
+    {
+        $this->artisan('sms:send-test', ['number' => 'not-a-number'])
+            ->expectsOutputToContain('Enter a valid Philippine mobile number')
+            ->assertFailed();
+
+        Http::assertNothingSent();
+    }
+
     public function test_no_api_key_is_hardcoded_in_the_source(): void
     {
         $files = Finder::create()->files()->name('*.php')
