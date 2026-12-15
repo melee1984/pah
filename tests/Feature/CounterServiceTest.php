@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\DiningPayment;
 use App\LibraryStatus;
 use App\Model\Orders\Orders;
+use App\PaymentMethod;
 use App\Services\DiningRoom;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -156,28 +157,52 @@ class CounterServiceTest extends TestCase
         $this->assertNull($rows[$order->id]['time_to_serve_seconds']);
         $this->assertNull($rows[$delivery->id]['served_at']);
         $this->assertNull($rows[$delivery->id]['delivery_completed_at']);
+        $this->assertNull($rows[$delivery->id]['time_to_deliver_seconds']);
         $this->assertNull($rows[$delivery->id]['time_to_serve_seconds']);
     }
 
-    public function test_history_prefers_the_rider_completion_time_over_order_timestamps(): void
+    public function test_staff_lists_show_delivery_completion_and_only_confirm_recorded_cod(): void
     {
         $delivery = $this->diningOrder();
-        $completedAt = now()->startOfSecond();
-        DB::table('cart')->where('id', $delivery->cart_id)->update(['fulfillment_type' => 'delivery', 'dining_table_id' => null]);
+        $completedAt = now()->setTime(12, 4, 36);
+        $this->travelTo($completedAt);
+        DB::table('cart')->where('id', $delivery->cart_id)->update([
+            'fulfillment_type' => 'delivery',
+            'dining_table_id' => null,
+            'payment_id' => PaymentMethod::CHECKOUT_COD,
+        ]);
         DB::table('order')->where('id', $delivery->id)->update([
             'order_status_id' => LibraryStatus::STATUS_DELIVERED,
+            'submitted_at' => $completedAt->copy()->subSeconds(965),
             'delivered_at' => $completedAt->copy()->subMinute(),
         ]);
-        DB::table('rider_api_deliveries')->insert([
+        $deliveryId = DB::table('rider_api_deliveries')->insertGetId([
             'reference' => (string) Str::uuid(),
             'legacy_order_id' => $delivery->id,
             'current_state' => 'delivered',
             'completed_at' => $completedAt,
         ]);
 
-        $this->actingAs($this->accounts['owner'])->getJson('/merchant/staff/history')->assertOk()
-            ->assertJsonPath('orders.0.delivery_completed_at', $completedAt->toIso8601String())
-            ->assertJsonPath('orders.0.served_at', null)
-            ->assertJsonPath('orders.0.time_to_serve_seconds', null);
+        $this->actingAs($this->accounts['owner'])->getJson('/merchant/staff/data')->assertOk()
+            ->assertJsonPath('orders.0.cash_on_delivery', true)
+            ->assertJsonPath('orders.0.cod_collected_at', null);
+
+        $collectedAt = $completedAt->copy()->subSeconds(3);
+        DB::table('rider_api_delivery_events')->insert([
+            'delivery_id' => $deliveryId,
+            'event_id' => (string) Str::uuid(),
+            'type' => 'cod_collected',
+            'occurred_at' => $collectedAt,
+        ]);
+
+        foreach (['/merchant/staff/data', '/merchant/staff/history'] as $url) {
+            $this->getJson($url)->assertOk()
+                ->assertJsonPath('orders.0.delivery_completed_at', $completedAt->toIso8601String())
+                ->assertJsonPath('orders.0.time_to_deliver_seconds', 965)
+                ->assertJsonPath('orders.0.cod_collected_at', $collectedAt->toIso8601String())
+                ->assertJsonPath('orders.0.paid', false)
+                ->assertJsonPath('orders.0.served_at', null)
+                ->assertJsonPath('orders.0.time_to_serve_seconds', null);
+        }
     }
 }

@@ -20,6 +20,7 @@ use App\Services\QuickPayPayments;
 use App\Services\StaffOrderPresenter;
 use App\Services\StaffPos;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -97,7 +98,7 @@ class StaffController extends Controller
 
     private function payload(int $partnerId, int $branchId, array $abilities, DiningRoom $room): array
     {
-        $orders = Orders::with(['cart.details.item', 'cart.diningTable', 'cart.payment', 'billRound.bill.payment', 'orderprocess'])
+        $query = Orders::with(['cart.details.item', 'cart.diningTable', 'cart.payment', 'billRound.bill.payment', 'orderprocess'])
             ->where('partner_id', $partnerId)->whereNotNull('submitted_at')
             ->whereHas('cart', fn ($query) => $query->where('partner_location_address_id', $branchId))
             ->where(function ($query) use ($abilities) {
@@ -119,7 +120,11 @@ class StaffController extends Controller
                                 ->orWhereNull('fulfillment_type'));
                     });
                 }
-            })->oldest('submitted_at')->get();
+            });
+        if ($abilities['cashier']) {
+            $this->addDeliveryActivity($query);
+        }
+        $orders = $query->oldest('submitted_at')->get();
         $tickets = $orders->map(fn ($order) => app(StaffOrderPresenter::class)->ticket($order, $abilities));
         $bills = $abilities['cashier'] ? DiningBill::with('rounds.order.cart.payment')->where('partner_id', $partnerId)
             ->where('partner_location_id', $branchId)->where('status', 'open')->get()->map(function ($bill) use ($room) {
@@ -206,12 +211,8 @@ class StaffController extends Controller
                 : 'TIMESTAMPDIFF(SECOND, submitted_at, delivered_at)';
             $query->orderByRaw($duration.' ASC')->orderBy('id');
         } else {
-            $query->addSelect([
-                'rider_completed_at' => RiderApiDelivery::query()
-                    ->selectRaw('MAX(completed_at)')
-                    ->whereColumn('legacy_order_id', 'order.id')
-                    ->where('current_state', 'delivered'),
-            ])->latest('submitted_at')->latest('id');
+            $this->addDeliveryActivity($query);
+            $query->latest('submitted_at')->latest('id');
         }
         $page = $query->paginate(30);
 
@@ -220,6 +221,21 @@ class StaffController extends Controller
             'page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total(),
             'branch' => ['id' => $branch->id, 'name' => $branch->address_1],
         ])->header('Cache-Control', 'no-store');
+    }
+
+    private function addDeliveryActivity(Builder $query): void
+    {
+        $query->addSelect([
+            'rider_completed_at' => RiderApiDelivery::query()
+                ->selectRaw('MAX(completed_at)')
+                ->whereColumn('legacy_order_id', 'order.id')
+                ->where('current_state', 'delivered'),
+            'cod_collected_at' => DB::table('rider_api_deliveries as delivery')
+                ->join('rider_api_delivery_events as event', 'event.delivery_id', '=', 'delivery.id')
+                ->selectRaw('MAX(event.occurred_at)')
+                ->whereColumn('delivery.legacy_order_id', 'order.id')
+                ->where('event.type', 'cod_collected'),
+        ]);
     }
 
     public function store(Request $request, StaffPos $pos)

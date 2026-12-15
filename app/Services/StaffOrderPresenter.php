@@ -26,12 +26,17 @@ class StaffOrderPresenter
             && $order->delivered_at
             && ($statusId === 9 || $order->orderprocess->contains('status_id', 9))
             ? Carbon::parse($order->delivered_at) : null;
-        $seconds = $placed && $served && $served->greaterThanOrEqualTo($placed)
+        $servingSeconds = $placed && $served && $served->greaterThanOrEqualTo($placed)
             ? (int) $placed->diffInSeconds($served) : null;
-        $deliveryCompleted = $cart->requiresDelivery() && in_array($statusId, LibraryStatus::COMPLETED_STATUSES, true)
+        $deliveryCompletedAt = $cart->requiresDelivery() && in_array($statusId, LibraryStatus::COMPLETED_STATUSES, true)
             ? ($order->rider_completed_at ?? $order->orderprocess->where('status_id', LibraryStatus::STATUS_DELIVERED)->min('created_at'))
             : null;
+        $deliveryCompleted = $deliveryCompletedAt ? Carbon::parse($deliveryCompletedAt) : null;
+        $deliverySeconds = $placed && $deliveryCompleted && $deliveryCompleted->greaterThanOrEqualTo($placed)
+            ? (int) $placed->diffInSeconds($deliveryCompleted) : null;
         $payment = $round?->bill?->payment;
+        $codCollected = $cart->requiresDelivery() && $order->cod_collected_at
+            ? Carbon::parse($order->cod_collected_at)->toIso8601String() : null;
 
         return [
             'id' => $order->id, 'number' => $cart->order_no ?: (string) $order->id,
@@ -41,8 +46,11 @@ class StaffOrderPresenter
             'notes' => $cart->notes, 'source' => $cart->order_source,
             'created' => $placed?->toIso8601String(), 'placed_at' => $placed?->toIso8601String(),
             'served_at' => $served?->toIso8601String(), 'paid_at' => $payment?->created_at?->toIso8601String(),
-            'delivery_completed_at' => $deliveryCompleted ? Carbon::parse($deliveryCompleted)->toIso8601String() : null,
-            'time_to_serve_seconds' => $seconds,
+            'delivery_completed_at' => $deliveryCompleted?->toIso8601String(),
+            'cod_collected_at' => $codCollected,
+            'cash_on_delivery' => $cart->requiresDelivery() && (int) $cart->payment_id === PaymentMethod::CHECKOUT_COD,
+            'time_to_serve_seconds' => $servingSeconds,
+            'time_to_deliver_seconds' => $deliverySeconds,
             'status_id' => $statusId,
             'status' => match ($statusId) {
                 1 => 'new', 2, 3 => 'preparing', 4 => 'ready', 5 => 'on_the_way', 6 => 'arrived', 7, 9 => 'served', 8 => 'cancelled', default => 'new'

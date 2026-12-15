@@ -65,12 +65,22 @@
               <div class="toolbar"><div class="tabs"><button v-for="filter in ['all', 'new', 'preparing', 'ready', 'served', 'completed', 'cancelled']" :key="filter" class="tab" :class="{active: orderFilter === filter}" @click="orderFilter = filter">{{ filter === 'all' ? 'All orders' : capitalize(filter) }}</button></div></div>
               <div class="order-list">
                 <table>
-                  <thead><tr><th>Order / Table</th><th>Items</th><th>Status</th><th>Total</th><th>Bill</th></tr></thead>
+                  <thead><tr><th>Order / Table</th><th>Items</th><th>Status</th><th>Payment</th><th>Total</th><th>Bill</th></tr></thead>
                   <tbody>
                     <tr v-for="order in filteredOrders" :key="order.id">
                       <td>#{{ order.number }}<small style="display:block;margin-top:4px">{{ order.table_name }} · Round {{ order.round }}</small></td>
                       <td>{{ itemCount(order) }} items<small style="display:block;margin-top:4px">{{ age(order) }} min ago</small></td>
-                      <td><span class="badge" :class="order.status"><template v-if="order.type !== 'delivery' || order.bill_id">{{ order.paid ? 'Paid · ' : 'Unpaid · ' }}</template>{{ label(orderListStatus(order)) }}</span></td>
+                      <td>
+                        <span class="badge" :class="order.status">{{ label(orderListStatus(order)) }}</span>
+                        <small v-if="order.delivery_completed_at" style="display:block;margin-top:4px">{{ activityTime(order.delivery_completed_at) }}</small>
+                        <small v-if="order.time_to_deliver_seconds != null" style="display:block;margin-top:4px">Time to deliver: {{ formatDuration(order.time_to_deliver_seconds) }}</small>
+                      </td>
+                      <td>
+                        <template v-if="order.cod_collected_at">COD collected<small style="display:block;margin-top:4px">{{ activityTime(order.cod_collected_at) }}</small></template>
+                        <template v-else-if="order.type !== 'delivery' || order.bill_id">{{ order.paid ? 'Paid' : 'Unpaid' }}</template>
+                        <template v-else-if="order.cash_on_delivery">COD selected</template>
+                        <span v-else class="muted">—</span>
+                      </td>
                       <td>{{ money(order.total) }}</td>
                       <td><button v-if="!order.paid && order.bill_id" class="textbtn" @click="selectOrderBill(order)">View bill →</button><button v-else-if="order.paid" class="textbtn" @click="receipt(order.bill_id)">Receipt →</button><span v-else class="muted">—</span></td>
                     </tr>
@@ -124,6 +134,7 @@ import StaffPos from './StaffPos.vue';
 import StaffReceipt from './StaffReceipt.vue';
 import StaffHistory from './StaffHistory.vue';
 import StaffCheckout from './StaffCheckout.vue';
+import formatDuration from './formatDuration.js';
 
 const StaffIcon = { functional: true, props: ['name'], render(h, context) { return h('svg', { attrs: {viewBox: '0 0 24 24', 'aria-hidden': 'true'} }, [h('path', {attrs: {d: paths[context.props.name] || paths.orders}})]); } };
 
@@ -187,6 +198,7 @@ export default {
   },
   beforeDestroy() { clearInterval(this.timer); clearTimeout(this.toastTimer); document.removeEventListener('fullscreenchange', this.fullscreenChanged); document.removeEventListener('keydown', this.exitDisplayMode); },
   methods: {
+    formatDuration,
     typeLabel(order) { return {dine_in: 'Dine-in', delivery: 'Delivery', pickup: 'Pickup'}[order.type] || 'Delivery'; },
     selectOrderBill(order) { this.externalBillId = order.table_id ? null : order.bill_id; this.selected = order.table_id; },
     async collectHistorical(order) { this.selectOrderBill(order); await this.openPayment(); },
@@ -195,6 +207,9 @@ export default {
     capitalize(value) { return value[0].toUpperCase() + value.slice(1); },
     orderListStatus(order) {
       return order.type === 'delivery' && order.status === 'served' ? 'completed' : order.status;
+    },
+    activityTime(value) {
+      return new Date(value).toLocaleString('en-PH', {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'});
     },
     label(status) { return {new: 'New order', preparing: 'Preparing', ready: 'Ready to serve', served: 'Served', completed: 'Completed', available: 'Available', cancelled: 'Cancelled', on_the_way: 'On the way', arrived: 'At customer'}[status] || status; },
     time(value) { return new Date(value).toLocaleTimeString('en-PH', {hour: '2-digit', minute: '2-digit'}); },
