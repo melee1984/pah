@@ -6,6 +6,7 @@ use App\DiningBill;
 use App\DiningPayment;
 use App\Http\Controllers\Api\Mobile\Store\OrderController;
 use App\Http\Controllers\Controller;
+use App\LibraryStatus;
 use App\Model\Cart;
 use App\Model\Orders\Orders;
 use App\PartnerLocationCheckoutOption;
@@ -98,7 +99,7 @@ class StaffController extends Controller
         $orders = Orders::with(['cart.details.item', 'cart.diningTable', 'cart.payment', 'billRound.bill.payment', 'orderprocess'])
             ->where('partner_id', $partnerId)->whereNotNull('submitted_at')
             ->whereHas('cart', fn ($query) => $query->where('partner_location_address_id', $branchId))
-            ->where(function ($query) {
+            ->where(function ($query) use ($abilities) {
                 $query->whereRaw('COALESCE(order_status_id, status_id, 1) NOT IN (7, 8, 9)')
                     ->orWhere(function ($served) {
                         $served->whereRaw('COALESCE(order_status_id, status_id, 1) IN (7, 9)')
@@ -108,6 +109,15 @@ class StaffController extends Controller
                                     ->orWhere('submitted_at', '>=', now()->startOfDay());
                             });
                     });
+
+                if ($abilities['cashier']) {
+                    $query->orWhere(function ($completed) {
+                        $completed->whereIn(DB::raw('COALESCE(order_status_id, status_id, 1)'), LibraryStatus::COMPLETED_STATUSES)
+                            ->whereRaw('COALESCE(delivered_at, submitted_at) >= ?', [now()->startOfDay()])
+                            ->whereHas('cart', fn ($cart) => $cart->whereIn('fulfillment_type', [Cart::FULFILLMENT_DELIVERY, ''])
+                                ->orWhereNull('fulfillment_type'));
+                    });
+                }
             })->oldest('submitted_at')->get();
         $tickets = $orders->map(fn ($order) => app(StaffOrderPresenter::class)->ticket($order, $abilities));
         $bills = $abilities['cashier'] ? DiningBill::with('rounds.order.cart.payment')->where('partner_id', $partnerId)

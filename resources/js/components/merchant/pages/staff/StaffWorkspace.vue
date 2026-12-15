@@ -60,7 +60,25 @@
               <div v-if="!filteredTables.length" class="empty-state">{{ data.tables.length ? 'No matching tables.' : 'No dining tables configured for this branch.' }}</div>
               <div class="legend"><span v-for="status in ['new', 'preparing', 'ready', 'served']" :key="status"><i class="dot" :style="{color: colors[status]}"></i>{{ label(status) }}</span></div>
             </section>
-            <section v-else-if="view === 'orders'" class="panel"><div class="panel-title"><div><h2>Order activity</h2><p>Every round, from arrival to the table.</p></div><span class="badge served">{{ data.orders.length }} orders</span></div><div class="toolbar"><div class="tabs"><button v-for="f in ['all', 'new', 'preparing', 'ready', 'served', 'cancelled']" :key="f" class="tab" :class="{active: orderFilter === f}" @click="orderFilter = f">{{ f === 'all' ? 'All orders' : capitalize(f) }}</button></div></div><div class="order-list"><table><thead><tr><th>Order / Table</th><th>Items</th><th>Status</th><th>Total</th><th>Bill</th></tr></thead><tbody><tr v-for="order in filteredOrders" :key="order.id"><td>#{{ order.number }}<small style="display:block;margin-top:4px">{{ order.table_name }} · Round {{ order.round }}</small></td><td>{{ itemCount(order) }} items<small style="display:block;margin-top:4px">{{ age(order) }} min ago</small></td><td><span class="badge" :class="order.status">{{ order.paid ? 'Paid · ' : 'Unpaid · ' }}{{ label(order.status) }}</span></td><td>{{ money(order.total) }}</td><td><button v-if="!order.paid && order.bill_id" class="textbtn" @click="selectOrderBill(order)">View bill →</button><button v-else-if="order.paid" class="textbtn" @click="receipt(order.bill_id)">Receipt →</button><span v-else class="muted">—</span></td></tr></tbody></table><p v-if="!filteredOrders.length" class="empty-state">No orders in this view.</p></div></section>
+            <section v-else-if="view === 'orders'" class="panel">
+              <div class="panel-title"><div><h2>Order activity</h2><p>Track delivery, pickup, and dine-in orders for this branch.</p></div><span class="badge served">{{ data.orders.length }} orders</span></div>
+              <div class="toolbar"><div class="tabs"><button v-for="filter in ['all', 'new', 'preparing', 'ready', 'served', 'completed', 'cancelled']" :key="filter" class="tab" :class="{active: orderFilter === filter}" @click="orderFilter = filter">{{ filter === 'all' ? 'All orders' : capitalize(filter) }}</button></div></div>
+              <div class="order-list">
+                <table>
+                  <thead><tr><th>Order / Table</th><th>Items</th><th>Status</th><th>Total</th><th>Bill</th></tr></thead>
+                  <tbody>
+                    <tr v-for="order in filteredOrders" :key="order.id">
+                      <td>#{{ order.number }}<small style="display:block;margin-top:4px">{{ order.table_name }} · Round {{ order.round }}</small></td>
+                      <td>{{ itemCount(order) }} items<small style="display:block;margin-top:4px">{{ age(order) }} min ago</small></td>
+                      <td><span class="badge" :class="order.status"><template v-if="order.type !== 'delivery' || order.bill_id">{{ order.paid ? 'Paid · ' : 'Unpaid · ' }}</template>{{ label(orderListStatus(order)) }}</span></td>
+                      <td>{{ money(order.total) }}</td>
+                      <td><button v-if="!order.paid && order.bill_id" class="textbtn" @click="selectOrderBill(order)">View bill →</button><button v-else-if="order.paid" class="textbtn" @click="receipt(order.bill_id)">Receipt →</button><span v-else class="muted">—</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-if="!filteredOrders.length" class="empty-state">No orders in this view.</p>
+              </div>
+            </section>
             <section v-else class="panel"><div class="panel-title"><div><h2>Payments</h2><p>Today's recorded payments for this branch.</p></div></div><div v-if="data.payments.length" class="order-list"><table><thead><tr><th>Table</th><th>Method</th><th>Amount</th><th>Recorded</th><th>Receipt</th></tr></thead><tbody><tr v-for="payment in data.payments" :key="payment.id"><td>{{ payment.table_id ? tableName(payment.table_id) : 'Order #' + (payment.order_number || payment.bill_id) }}</td><td>{{ payment.method }}<small v-if="payment.cash_tendered !== null" class="payment-cash-detail">Tendered {{ money(payment.cash_tendered) }} · Change {{ money(payment.change) }}</small></td><td>{{ money(payment.amount) }}</td><td>{{ time(payment.created) }}</td><td><button class="textbtn" :disabled="!!busy" @click="receipt(payment.bill_id)">Print receipt</button></td></tr></tbody></table></div><div v-else class="empty-state payment-empty"><staff-icon name="wallet" /><p>No payments recorded today.</p><p style="font-size:11px;margin-top:8px">Select an occupied table to review its bill.</p><button class="btn" style="margin-top:20px" @click="changeView('overview')">View tables</button></div></section>
 
             <aside>
@@ -147,7 +165,9 @@ export default {
     },
     preparationItems() { return this.kitchenTickets.filter(o => ['new', 'preparing'].includes(o.status)).reduce((n, o) => n + this.itemCount(o), 0); },
     filteredTables() { return this.data.tables.filter(t => (this.tableFilter === 'all' || (this.tableFilter === 'occupied' ? this.tableOrders(t.id).length : !this.tableOrders(t.id).length)) && t.name.toLowerCase().includes(this.query.toLowerCase())); },
-    filteredOrders() { return this.data.orders.filter(o => this.orderFilter === 'all' || this.orderFilter === o.status).slice().reverse(); },
+    filteredOrders() {
+      return this.data.orders.filter(order => this.orderFilter === 'all' || this.orderFilter === this.orderListStatus(order)).reverse();
+    },
     selectedStatus() { return ['new', 'preparing', 'ready', 'served'].find(status => this.selectedOrders.some(o => o.status === status)) || 'available'; },
     selectedTable() { return this.externalBillId ? {name: this.selectedBill?.name || 'Order bill', capacity: '—'} : this.data.tables.find(t => t.id === this.selected); },
     selectedBill() { return this.data.bills.find(b => this.externalBillId ? b.id === this.externalBillId : b.table_id === this.selected); },
@@ -173,7 +193,10 @@ export default {
     async posCreated() { await this.load(); },
     money(value) { return '₱' + (Number(value || 0) / 100).toLocaleString('en-PH', {minimumFractionDigits: 2, maximumFractionDigits: 2}); },
     capitalize(value) { return value[0].toUpperCase() + value.slice(1); },
-    label(status) { return {new: 'New order', preparing: 'Preparing', ready: 'Ready to serve', served: 'Served', available: 'Available', cancelled: 'Cancelled', on_the_way: 'On the way', arrived: 'At customer'}[status] || status; },
+    orderListStatus(order) {
+      return order.type === 'delivery' && order.status === 'served' ? 'completed' : order.status;
+    },
+    label(status) { return {new: 'New order', preparing: 'Preparing', ready: 'Ready to serve', served: 'Served', completed: 'Completed', available: 'Available', cancelled: 'Cancelled', on_the_way: 'On the way', arrived: 'At customer'}[status] || status; },
     time(value) { return new Date(value).toLocaleTimeString('en-PH', {hour: '2-digit', minute: '2-digit'}); },
     age(order) { return Math.max(0, Math.floor((this.now - new Date(order.created).getTime()) / 60000)); },
     timerClass(order) { const minutes = this.age(order); return minutes >= 15 ? 'timer-late' : minutes >= 10 ? 'timer-warning' : 'timer-fresh'; },

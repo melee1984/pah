@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\DiningBill;
 use App\DiningPayment;
+use App\LibraryStatus;
 use App\Model\Cart;
 use App\Model\Orders\Orders;
 use App\PartnerLocationCheckoutOption;
@@ -68,10 +69,10 @@ class StaffPosTest extends TestCase
         $this->assertDatabaseHas('product_item_details', ['id' => $largeId, 'active' => false, 'is_default' => false]);
     }
 
-    private function legacyChannelOrder(string $type): Orders
+    private function legacyChannelOrder(string $type, ?string $source = Cart::ORDER_SOURCE_POS): Orders
     {
         $cart = Cart::create(['partner_id' => 1, 'session_id' => (string) Str::uuid(), 'partner_location_address_id' => 1,
-            'fulfillment_type' => $type, 'order_source' => Cart::ORDER_SOURCE_POS, 'payment_id' => 3]);
+            'fulfillment_type' => $type, 'order_source' => $source, 'payment_id' => 3]);
         $cart->forceFill(['fullname' => 'Walk-in'])->save();
         $cart->details()->create(['item_id' => 1, 'qty' => 1, 'price' => 165]);
 
@@ -419,6 +420,27 @@ class StaffPosTest extends TestCase
         $id = $this->legacyChannelOrder('delivery')->id;
         DB::table('order')->where('id', $id)->update(['order_status_id' => 4]);
         $this->actingAs($this->accounts['kitchen'])->postJson("/merchant/staff/orders/$id/transition", ['action' => 'served', 'expected_status' => 4])->assertConflict();
+    }
+
+    public function test_staff_orders_includes_deliveries_completed_today_even_if_placed_yesterday(): void
+    {
+        $delivered = $this->legacyChannelOrder(Cart::FULFILLMENT_DELIVERY, source: null);
+        $older = $this->legacyChannelOrder(Cart::FULFILLMENT_DELIVERY, source: null);
+        DB::table('order')->where('id', $delivered->id)->update([
+            'order_status_id' => LibraryStatus::STATUS_DELIVERED,
+            'submitted_at' => now()->subDay(),
+            'delivered_at' => now(),
+        ]);
+        DB::table('order')->where('id', $older->id)->update([
+            'order_status_id' => LibraryStatus::STATUS_DELIVERED,
+            'submitted_at' => now()->subDays(2),
+            'delivered_at' => now()->subDay(),
+        ]);
+
+        $this->actingAs($this->accounts['cashier'])->getJson('/merchant/staff/data')->assertOk()
+            ->assertJsonCount(1, 'orders')
+            ->assertJsonPath('orders.0.id', $delivered->id)
+            ->assertJsonPath('orders.0.status_id', LibraryStatus::STATUS_DELIVERED);
     }
 
     public function test_cashier_delivery_payment_clears_cod_before_handoff_and_is_blocked_after_handoff(): void
