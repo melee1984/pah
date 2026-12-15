@@ -527,6 +527,16 @@ class MerchantLoginBranchTest extends TestCase
             ->assertJsonPath('totalSummary.total_net', '92.50')
             ->assertJsonPath('orders.0.summary.gross', '105.00')
             ->assertJsonPath('orders.0.summary.net', '92.50');
+
+        $this->travelTo(now()->setDate(2026, 1, 2)->setTime(13, 0), function () {
+            $this->postJson('/api/merchant/order/search/list')
+                ->assertOk()
+                ->assertJsonCount(2, 'orders')
+                ->assertJsonPath('totalSummary.total', '625.00')
+                ->assertJsonPath('totalSummary.fee', '100.00')
+                ->assertJsonPath('totalSummary.gross', '525.00')
+                ->assertJsonPath('totalSummary.total_net', '469.75');
+        });
     }
 
     private function postMerchantLogin(array $overrides = [], ?User $user = null)

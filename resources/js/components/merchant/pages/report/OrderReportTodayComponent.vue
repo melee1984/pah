@@ -3,7 +3,7 @@
     <div class="admin-stat-grid merchant-sales-stats">
       <article class="admin-stat-card admin-stat-card-red"><span class="admin-stat-icon"><i class="fas fa-wallet"></i></span><div><small>Merchant earnings</small><strong>{{ money(summary.total_net) }}</strong><em>After commission, excluding delivery fees</em></div></article>
       <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-percentage"></i></span><div><small>Commission</small><strong>{{ money(summary.total_comm) }}</strong><em>Platform commission</em></div></article>
-      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-coins"></i></span><div><small>Total gross</small><strong>{{ money(summary.gross) }}</strong><em>Rider delivery fees: {{ money(summary.fee) }}</em></div></article>
+      <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-coins"></i></span><div><small>Total gross</small><strong>{{ money(grossAmount(summary, summary.fee)) }}</strong><em>Excludes {{ money(summary.fee) }} in rider delivery fees</em></div></article>
       <article class="admin-stat-card"><span class="admin-stat-icon"><i class="fas fa-receipt"></i></span><div><small>Completed orders</small><strong>{{ orders.length }}</strong><em>{{ integer(summary.qty) }} items sold</em></div></article>
     </div>
 
@@ -50,13 +50,13 @@
               <td><span class="merchant-sales-discount">{{ number(order.summary.discount) > 0 ? money(order.summary.discount) : '—' }}</span></td>
               <td><strong class="merchant-sales-net">{{ money(order.summary.net) }}</strong></td>
               <td><span class="merchant-sales-commission">{{ money(order.summary.total_comm) }}</span></td>
-              <td><span class="dashboard-money">{{ money(order.summary.gross) }}</span></td>
+              <td><span class="dashboard-money">{{ money(grossAmount(order.summary, order.summary.delivery_fee)) }}</span></td>
               <td><template v-if="fulfillmentTypeFor(order) === 'delivery'"><strong v-if="order.rider">{{ order.rider.name }}</strong><span v-else class="text-muted">Not assigned</span></template><span v-else class="text-muted">Not required</span></td>
               <td><span v-if="order.order_status || order.status" class="dashboard-status-pill is-success"><i class="fas fa-check mr-1"></i>{{ (order.order_status || order.status).title }}</span><span v-else class="text-muted">—</span></td>
             </tr>
           </tbody>
           <tfoot v-if="orders.length">
-            <tr><td colspan="3">Report totals</td><td>{{ integer(summary.qty) }}</td><td>{{ money(summary.sub_total) }}</td><td>{{ money(summary.convenience_fee) }}</td><td>{{ money(summary.vat_amount) }}</td><td>{{ money(summary.fee) }}</td><td>{{ money(summary.discount) }}</td><td>{{ money(summary.total_net) }}</td><td>{{ money(summary.total_comm) }}</td><td>{{ money(summary.gross) }}</td><td colspan="2"></td></tr>
+            <tr><td colspan="3">Report totals</td><td>{{ integer(summary.qty) }}</td><td>{{ money(summary.sub_total) }}</td><td>{{ money(summary.convenience_fee) }}</td><td>{{ money(summary.vat_amount) }}</td><td>{{ money(summary.fee) }}</td><td>{{ money(summary.discount) }}</td><td>{{ money(summary.total_net) }}</td><td>{{ money(summary.total_comm) }}</td><td>{{ money(grossAmount(summary, summary.fee)) }}</td><td colspan="2"></td></tr>
           </tfoot>
         </table>
       </div>
@@ -128,6 +128,9 @@ export default {
     number(value) {
       const parsed = Number(String(value ?? 0).replace(/,/g, ''));
       return Number.isFinite(parsed) ? parsed : 0;
+    },
+    grossAmount(amounts, deliveryFee) {
+      return amounts.gross ?? (this.number(amounts.total) - this.number(deliveryFee));
     },
     money(value) {
       return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', minimumFractionDigits: 2 }).format(this.number(value));
