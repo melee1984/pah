@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Mail\RiderApplicationApprovedMail;
 use App\Mail\RiderApplicationDeclinedMail;
 use App\Model\Rider\Rider;
+use App\Model\Rider\RiderApiLocation;
 use App\User;
 use App\RiderApplication;
 use App\RiderApplicationDocument;
@@ -34,6 +35,8 @@ class RiderManagementController extends Controller
         ]);
 
         $search = trim($validated['search'] ?? '');
+        $now = now();
+        $locationWindow = RiderApiLocation::dispatchWindow($now);
         $maxPendingOffers = max(1, (int) config('rider.offer_max_pending_per_rider', 3));
 
         $approvedRiders = DB::table('rider as riders')
@@ -45,12 +48,9 @@ class RiderManagementController extends Controller
             ->join('rider_api_availability as availability', 'availability.rider_id', '=', 'riders.id')
             ->where('availability.state', 'available');
 
-        $readyRiders = (clone $availableRiders)
-            ->whereExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('rider_api_locations as location')
-                    ->whereColumn('location.rider_id', 'riders.id');
-            })
+        $idleRiders = (clone $availableRiders)
+            ->leftJoin('rider_api_locations as location', fn ($join) => $join
+                ->where('location.id', '=', RiderApiLocation::latestIdFor('riders.id')))
             ->whereNotExists(function ($query) {
                 $query->selectRaw('1')
                     ->from('rider_api_deliveries as active_delivery')
@@ -58,10 +58,10 @@ class RiderManagementController extends Controller
                     ->whereNotIn('active_delivery.current_state', ['delivered', 'cancelled', 'failed']);
             })
             ->whereRaw('(SELECT COUNT(*) FROM rider_api_offers AS pending_offer JOIN rider_api_deliveries AS pending_delivery ON pending_delivery.id = pending_offer.delivery_id WHERE pending_offer.rider_id = riders.id AND pending_offer.status = ? AND pending_offer.expires_at > ? AND pending_delivery.current_state = ? AND pending_delivery.rider_id IS NULL) < ?', [
-                'pending', now(), 'offered', $maxPendingOffers,
+                'pending', $now, 'offered', $maxPendingOffers,
             ]);
 
-        $readyCount = (clone $readyRiders)->count();
+        $readyCount = (clone $idleRiders)->whereBetween('location.recorded_at', $locationWindow)->count();
         $availableCount = (clone $availableRiders)->count();
         $approvedCount = (clone $approvedRiders)->count();
         $busyCount = (clone $approvedRiders)
@@ -73,7 +73,7 @@ class RiderManagementController extends Controller
             })
             ->count();
 
-        $riders = $readyRiders
+        $riders = $idleRiders
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('riders.name', 'like', "%{$search}%")
@@ -85,15 +85,9 @@ class RiderManagementController extends Controller
                 'riders.name',
                 'riders.mobile',
                 'availability.heartbeat_at',
+                'location.recorded_at as location_recorded_at',
             ])
-            ->selectSub(function ($query) {
-                $query->from('rider_api_locations as latest_location')
-                    ->whereColumn('latest_location.rider_id', 'riders.id')
-                    ->orderByDesc('latest_location.recorded_at')
-                    ->orderByDesc('latest_location.id')
-                    ->limit(1)
-                    ->select('latest_location.recorded_at');
-            }, 'location_recorded_at')
+            ->selectRaw('CASE WHEN location.recorded_at BETWEEN ? AND ? THEN 1 ELSE 0 END AS location_is_fresh', $locationWindow)
             ->selectSub(function ($query) {
                 $query->from('rider_api_devices as latest_device')
                     ->whereColumn('latest_device.rider_id', 'riders.id')
@@ -113,16 +107,17 @@ class RiderManagementController extends Controller
                     ->limit(1)
                     ->select('push_device.id');
             }, 'push_device_id')
-            ->selectSub(function ($query) {
+            ->selectSub(function ($query) use ($now) {
                 $query->from('rider_api_offers as pending_offer')
                     ->join('rider_api_deliveries as pending_delivery', 'pending_delivery.id', '=', 'pending_offer.delivery_id')
                     ->whereColumn('pending_offer.rider_id', 'riders.id')
                     ->where('pending_offer.status', 'pending')
-                    ->where('pending_offer.expires_at', '>', now())
+                    ->where('pending_offer.expires_at', '>', $now)
                     ->where('pending_delivery.current_state', 'offered')
                     ->whereNull('pending_delivery.rider_id')
                     ->selectRaw('COUNT(*)');
             }, 'pending_offer_count')
+            ->orderByDesc('location_is_fresh')
             ->orderByDesc('availability.heartbeat_at')
             ->orderBy('riders.name')
             ->paginate(25)

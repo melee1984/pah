@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\SendRiderOfferPush;
 use App\Model\Orders\Orders;
+use App\Model\Rider\RiderApiLocation;
 use App\PaymentMethod;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -324,7 +325,7 @@ class RiderOfferDispatcher
             return [];
         }
 
-        $maxAgeMinutes = max(1, (int) config('rider.offer_location_max_age_minutes', 5));
+        $now = now();
         $maxDistanceMeters = max(0, (float) config('rider.offer_max_distance_km', 20)) * 1000;
         $limit = max(1, (int) config('rider.offer_nearby_limit', 10));
         $maxPendingOffers = $this->maxPendingOffersPerRider();
@@ -332,12 +333,12 @@ class RiderOfferDispatcher
         // Use each rider's most recently recorded fix, not an older nearby fix.
         $riders = DB::table('rider')
             ->join('rider_api_availability', 'rider_api_availability.rider_id', '=', 'rider.id')
-            ->join('rider_api_locations as location', 'location.rider_id', '=', 'rider.id')
-            ->whereRaw('location.id = (SELECT latest.id FROM rider_api_locations AS latest WHERE latest.rider_id = rider.id ORDER BY latest.recorded_at DESC, latest.id DESC LIMIT 1)')
+            ->join('rider_api_locations as location', fn ($join) => $join
+                ->where('location.id', '=', RiderApiLocation::latestIdFor('rider.id')))
             ->where('rider.active', true)
             ->whereNull('rider.archived_at')
             ->whereIn('rider_api_availability.state', ['available', 'active_delivery'])
-            ->whereBetween('location.recorded_at', [now()->subMinutes($maxAgeMinutes), now()->addMinute()])
+            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now))
             ->whereRaw('(SELECT COUNT(*) FROM rider_api_offers AS pending_offer JOIN rider_api_deliveries AS pending_delivery ON pending_delivery.id = pending_offer.delivery_id WHERE pending_offer.rider_id = rider.id AND pending_offer.status = ? AND pending_offer.expires_at > ? AND pending_delivery.current_state = ? AND pending_delivery.rider_id IS NULL) < ?', ['pending', now(), 'offered', $maxPendingOffers])
             ->select('rider.id', 'location.latitude', 'location.longitude')
             ->get();

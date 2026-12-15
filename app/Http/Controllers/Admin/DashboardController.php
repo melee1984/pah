@@ -7,6 +7,7 @@ use App\AgentCommission;
 use App\Http\Controllers\Controller;
 use App\LibraryStatus;
 use App\Model\Orders\Orders;
+use App\Model\Rider\RiderApiLocation;
 use App\Partners;
 use App\Services\AdminCityScope;
 use Carbon\Carbon;
@@ -195,16 +196,14 @@ class DashboardController extends Controller
             ->get();
 
         $maxPendingOffers = max(1, (int) config('rider.offer_max_pending_per_rider', 3));
+        $locationWindow = RiderApiLocation::dispatchWindow($now);
         $availableRidersQuery = DB::table('rider as riders')
             ->join('rider_api_availability as availability', 'availability.rider_id', '=', 'riders.id')
+            ->leftJoin('rider_api_locations as location', fn ($join) => $join
+                ->where('location.id', '=', RiderApiLocation::latestIdFor('riders.id')))
             ->where('riders.active', true)
             ->whereNull('riders.archived_at')
             ->where('availability.state', 'available')
-            ->whereExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('rider_api_locations as location')
-                    ->whereColumn('location.rider_id', 'riders.id');
-            })
             ->whereNotExists(function ($query) {
                 $query->selectRaw('1')
                     ->from('rider_api_deliveries as active_delivery')
@@ -216,22 +215,17 @@ class DashboardController extends Controller
             ]);
         $this->cityScope->riders($availableRidersQuery, 'riders.city');
 
-        $availableRiderCount = (clone $availableRidersQuery)->count();
+        $availableRiderCount = (clone $availableRidersQuery)->whereBetween('location.recorded_at', $locationWindow)->count();
         $availableRiders = $availableRidersQuery
             ->select([
                 'riders.id',
                 'riders.name',
                 'riders.mobile',
                 'availability.heartbeat_at',
+                'location.recorded_at as location_recorded_at',
             ])
-            ->selectSub(function ($query) {
-                $query->from('rider_api_locations as latest_location')
-                    ->whereColumn('latest_location.rider_id', 'riders.id')
-                    ->orderByDesc('latest_location.recorded_at')
-                    ->orderByDesc('latest_location.id')
-                    ->limit(1)
-                    ->select('latest_location.recorded_at');
-            }, 'location_recorded_at')
+            ->selectRaw('CASE WHEN location.recorded_at BETWEEN ? AND ? THEN 1 ELSE 0 END AS location_is_fresh', $locationWindow)
+            ->orderByDesc('location_is_fresh')
             ->orderByDesc('availability.heartbeat_at')
             ->orderBy('riders.name')
             ->limit(6)

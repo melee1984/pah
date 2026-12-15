@@ -52,13 +52,22 @@
 
         <div class="dashboard-widget-grid dashboard-availability-grid">
             <article class="card admin-card dashboard-overview-card">
-                <div class="admin-card-header"><div><span class="admin-eyebrow">Delivery availability</span><h2>Available riders</h2><p>Dispatch-ready riders who can receive a new offer now.</p></div><a href="{{ route('dashboard.riders.available') }}" class="dashboard-card-link">View all ({{ number_format($availableRiderCount) }})</a></div>
+                <div class="admin-card-header"><div><span class="admin-eyebrow">Delivery availability</span><h2>Available riders</h2><p>{{ number_format($availableRiderCount) }} ready for booking</p></div><a href="{{ route('dashboard.riders.available') }}" class="dashboard-card-link">View all</a></div>
                 <div class="dashboard-availability-list">
                     @forelse ($availableRiders as $rider)
                         <a href="{{ route('dashboard.riders.show', $rider->id) }}" class="dashboard-availability-row">
                             <span class="dashboard-availability-avatar"><i class="fas fa-motorcycle"></i></span>
                             <div><strong>{{ $rider->name ?: 'Unnamed rider' }}</strong><small>{{ $rider->mobile ?: 'No mobile number' }}</small></div>
-                            <div class="dashboard-availability-meta"><span class="admin-status admin-status-active">Ready</span><small>{{ $rider->heartbeat_at ? 'Online '.\Illuminate\Support\Carbon::parse($rider->heartbeat_at)->diffForHumans() : 'Available now' }}</small></div>
+                            <div class="dashboard-availability-meta">
+                                @if ($rider->location_is_fresh)
+                                    <span class="admin-status admin-status-active">Ready</span>
+                                @else
+                                    <span class="admin-status admin-status-pending">{{ $rider->location_recorded_at ? 'Location stale' : 'Location missing' }}</span>
+                                @endif
+                                @if ($rider->location_recorded_at)
+                                    <small>GPS {{ \Illuminate\Support\Carbon::parse($rider->location_recorded_at)->diffForHumans() }}</small>
+                                @endif
+                            </div>
                         </a>
                     @empty
                         <div class="dashboard-widget-empty">No riders are dispatch-ready right now.</div>

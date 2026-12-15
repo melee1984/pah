@@ -26,12 +26,12 @@
 
             <div class="dashboard-page-note">
                 <span><i class="fas fa-info-circle"></i></span>
-                <div><strong>Dispatch-ready riders</strong><p>A rider appears here when approved and available, with a saved location, no active delivery, and fewer than {{ $maxPendingOffers }} pending {{ Str::plural('offer', $maxPendingOffers) }}. A push device is optional; assignments still work without one.</p></div>
+                <div><strong>Dispatch requirements</strong><p>Riders need a recent GPS update to receive offers. This list shows riders marked available who have no active delivery and fewer than {{ $maxPendingOffers }} pending {{ Str::plural('offer', $maxPendingOffers) }}.</p></div>
             </div>
 
             <div class="card admin-card">
                 <div class="admin-card-header">
-                    <div><h2>Ready now</h2><p>{{ number_format($riders->total()) }} {{ Str::plural('rider', $riders->total()) }} can receive booking offers</p></div>
+                    <div><h2>Rider status</h2><p>{{ number_format($metrics['ready']) }} ready for booking</p></div>
                     <form class="admin-search" method="GET" action="{{ route('dashboard.riders.available') }}">
                         <i class="fas fa-search"></i>
                         <input name="search" value="{{ $search }}" placeholder="Search name or mobile" aria-label="Search available riders">
@@ -54,7 +54,14 @@
                                 <tr>
                                     <td><div class="admin-agent-cell"><span>{{ mb_strtoupper(mb_substr($rider->name ?: 'R', 0, 1)) }}</span><div><strong>{{ $rider->name ?: 'Unnamed rider' }}</strong><small>Rider #{{ $rider->id }}</small></div></div></td>
                                     <td><strong>{{ $rider->mobile ?: 'No mobile number' }}</strong></td>
-                                    <td><span class="admin-status admin-status-active">Ready</span><small>Can receive a booking offer</small></td>
+                                    <td>
+                                        @if ($rider->location_is_fresh)
+                                            <span class="admin-status admin-status-active">Ready</span>
+                                        @else
+                                            <span class="admin-status admin-status-pending">{{ $rider->location_recorded_at ? 'Location stale' : 'Location missing' }}</span>
+                                            <small>Waiting for a GPS update from the rider app</small>
+                                        @endif
+                                    </td>
                                     <td><strong>{{ $rider->heartbeat_at ? \Illuminate\Support\Carbon::parse($rider->heartbeat_at)->diffForHumans() : 'Not recorded' }}</strong><small>{{ $rider->heartbeat_at ? \Illuminate\Support\Carbon::parse($rider->heartbeat_at)->format('M d, Y · g:i A') : 'Availability is currently on' }}</small></td>
                                     <td><strong>{{ $rider->location_recorded_at ? \Illuminate\Support\Carbon::parse($rider->location_recorded_at)->diffForHumans() : 'Not recorded' }}</strong><small>{{ $rider->location_recorded_at ? \Illuminate\Support\Carbon::parse($rider->location_recorded_at)->format('M d, Y · g:i A') : 'Location required for dispatch' }}</small></td>
                                     <td>

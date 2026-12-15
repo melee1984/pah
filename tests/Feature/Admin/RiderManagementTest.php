@@ -163,6 +163,52 @@ class RiderManagementTest extends TestCase
             ]);
     }
 
+    public function test_available_riders_page_shows_stale_and_missing_locations_without_counting_them_as_ready(): void
+    {
+        $this->freezeSecond();
+        config(['rider.offer_location_max_age_minutes' => 5]);
+        $admin = $this->createAdmin();
+        $riders = [
+            'At Cutoff' => [now()->subMinutes(5)],
+            'Old GPS' => [now()->subMinutes(5)->subSecond()],
+            'Future GPS' => [now()->subMinute(), now()->addMinutes(2)],
+            'No GPS' => [],
+        ];
+
+        foreach ($riders as $name => $locations) {
+            $riderId = $this->createRider($name, true);
+            DB::table('rider_api_availability')->insert([
+                'rider_id' => $riderId,
+                'state' => 'available',
+                'heartbeat_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            foreach ($locations as $recordedAt) {
+                DB::table('rider_api_locations')->insert([
+                    'rider_id' => $riderId,
+                    'latitude' => 7.0731,
+                    'longitude' => 125.6128,
+                    'recorded_at' => $recordedAt,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        $this->withoutMiddleware(isAdmin::class)
+            ->actingAs($admin)
+            ->get(route('dashboard.riders.available'))
+            ->assertOk()
+            ->assertSee('Location stale')
+            ->assertSee('Location missing')
+            ->assertViewHas('metrics', ['ready' => 1, 'available' => 4, 'busy' => 0, 'unavailable' => 0])
+            ->assertViewHas('riders', fn ($riders) => $riders->getCollection()
+                ->mapWithKeys(fn ($rider) => [$rider->name => (int) $rider->location_is_fresh])
+                ->all() === ['At Cutoff' => 1, 'Future GPS' => 0, 'No GPS' => 0, 'Old GPS' => 0]);
+    }
+
     public function test_admin_can_decline_a_pending_application_with_a_reason(): void
     {
         Mail::fake();

@@ -2,12 +2,33 @@
 
 namespace App\Model\Rider;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 class RiderApiLocation extends Model
 {
     protected $table = 'rider_api_locations';
+
+    public static function latestIdFor(string $riderIdColumn): Builder
+    {
+        return DB::table('rider_api_locations as latest')
+            ->select('latest.id')
+            ->whereColumn('latest.rider_id', $riderIdColumn)
+            ->orderByDesc('latest.recorded_at')
+            ->orderByDesc('latest.id')
+            ->limit(1);
+    }
+
+    /** @return array{CarbonInterface, CarbonInterface} */
+    public static function dispatchWindow(CarbonInterface $now): array
+    {
+        $maxAgeMinutes = max(1, (int) config('rider.offer_location_max_age_minutes', 5));
+
+        return [$now->copy()->subMinutes($maxAgeMinutes), $now->copy()->addMinute()];
+    }
 
     protected $fillable = [
         'rider_id',
