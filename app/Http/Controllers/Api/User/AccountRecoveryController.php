@@ -200,6 +200,12 @@ class AccountRecoveryController extends Controller
         if ($user) {
             try {
                 $delivered = $this->sms->sendOtp($mobile, self::LOGIN_SMS, $code);
+                \Log::info('customer.sms_login.delivered', [
+                    'mobile' => $mobile,
+                    'user_id' => $user->id,
+                    'challenge_id' => $reference,
+                    'code' => $delivered,
+                ]);
                 if ($delivered !== $code) {
                     $this->otp->replaceCode($reference, $delivered);
                 }
