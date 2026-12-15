@@ -42,6 +42,11 @@ class EnsureMerchantStaffAccess
             $canLogout = $controller === AccessController::class
                 && $method === 'postLogout';
             if ($user->hasRole(MerchantStaffRoles::APP_USER)) {
+                // The accept endpoint also dispatches other order actions for legacy clients.
+                $canAcceptOrder = $request->isMethod('POST')
+                    && $controller === OrderController::class
+                    && $method === 'acceptOrder'
+                    && $request->input('action', 'accept') === 'accept';
                 // The mobile middleware validates the merchant and fixes the branch to the assignment.
                 $canUseApp = $request->attributes->get('merchantAccessType') === 'branch' && (
                     ($request->isMethod('GET') && (
@@ -50,7 +55,7 @@ class EnsureMerchantStaffAccess
                         ], true))
                         || ($controller === StatementAccountController::class && in_array($method, ['index', 'show'], true))
                         || ($controller === MerchantOrderController::class && $method === 'mobileAwaitingSoaSummary')
-                    )) || $canLogout
+                    )) || $canAcceptOrder || $canLogout
                 );
                 abort_unless($canUseApp, 403);
 

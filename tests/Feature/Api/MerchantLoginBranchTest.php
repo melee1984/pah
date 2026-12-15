@@ -5,6 +5,8 @@ namespace Tests\Feature\Api;
 use App\Http\Middleware\EnsureMerchantBranch;
 use App\LibraryStatus;
 use App\MerchantBranchUser;
+use App\Model\Cart;
+use App\Services\MerchantOrderReceipt;
 use App\StatementAccount;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -12,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -318,6 +321,69 @@ class MerchantLoginBranchTest extends TestCase
             ->assertJsonPath('statements.0.id', $statement->id);
         $this->getJson('/api/merchant/statements/'.$statement->id)->assertOk();
         $this->postJson('/api/merchant/toggle/store/online')->assertForbidden();
+    }
+
+    public function test_app_user_can_accept_orders_only_in_the_assigned_branch(): void
+    {
+        Schema::create('cart', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('partner_location_address_id');
+            $table->string('fulfillment_type');
+        });
+        Schema::create('order', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('cart_id');
+            $table->unsignedBigInteger('partner_id');
+            $table->unsignedBigInteger('order_status_id');
+            $table->unsignedBigInteger('booking_status_id')->nullable();
+            $table->unsignedBigInteger('accepted_by_store_id')->nullable();
+            $table->timestamp('submitted_at');
+            $table->timestamp('store_accepted_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('order_process', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('order_id');
+            $table->unsignedBigInteger('status_id');
+            $table->unsignedBigInteger('user_id');
+            $table->timestamps();
+        });
+        foreach ([11, 10] as $branchId) {
+            $cartId = DB::table('cart')->insertGetId([
+                'partner_location_address_id' => $branchId,
+                'fulfillment_type' => Cart::FULFILLMENT_PICKUP,
+            ]);
+            DB::table('order')->insert([
+                'id' => $branchId,
+                'cart_id' => $cartId,
+                'partner_id' => $this->partnerId,
+                'order_status_id' => LibraryStatus::STATUS_ORDER_PLACED,
+                'submitted_at' => now(),
+            ]);
+        }
+
+        Queue::fake();
+        $this->mock(MerchantOrderReceipt::class)->shouldReceive('printJob')->once()->andReturn([]);
+        $this->merchantUser->syncRoles(['app_user']);
+        $token = $this->postMerchantLogin()->assertOk()->json('access_token');
+        auth()->forgetGuards();
+        $this->withToken($token);
+
+        foreach (['ready-for-pickup', 'complete', 'cancel'] as $action) {
+            $this->postJson('/api/merchant/orders/11/accept', ['action' => $action])->assertForbidden();
+        }
+        $this->postJson('/api/merchant/orders/10/accept', [
+            'action' => 'accept', 'store_location_id' => '10',
+        ])->assertNotFound();
+        $this->assertDatabaseHas('order', ['id' => 10, 'store_accepted_at' => null]);
+
+        $this->postJson('/api/merchant/orders/11/accept', [
+            'action' => 'accept', 'store_location_id' => '11',
+        ])->assertOk()->assertJsonPath('order_id', 11);
+        $this->assertDatabaseHas('order', [
+            'id' => 11, 'accepted_by_store_id' => 11,
+            'order_status_id' => LibraryStatus::STATUS_PROCESSING,
+        ]);
     }
 
     public function test_branch_login_cannot_read_owner_statements(): void
