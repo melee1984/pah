@@ -7,6 +7,7 @@ use App\LibraryStatus;
 use App\MerchantBranchUser;
 use App\Model\Cart;
 use App\Services\MerchantOrderReceipt;
+use App\Services\RiderOfferDispatcher;
 use App\StatementAccount;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -323,7 +324,7 @@ class MerchantLoginBranchTest extends TestCase
         $this->postJson('/api/merchant/toggle/store/online')->assertForbidden();
     }
 
-    public function test_app_user_can_accept_orders_only_in_the_assigned_branch(): void
+    public function test_app_user_can_process_orders_only_in_the_assigned_branch(): void
     {
         Schema::create('cart', function (Blueprint $table) {
             $table->id();
@@ -339,6 +340,8 @@ class MerchantLoginBranchTest extends TestCase
             $table->unsignedBigInteger('accepted_by_store_id')->nullable();
             $table->timestamp('submitted_at');
             $table->timestamp('store_accepted_at')->nullable();
+            $table->timestamp('delivered_at')->nullable();
+            $table->text('cancellation_reason')->nullable();
             $table->timestamps();
         });
         Schema::create('order_process', function (Blueprint $table) {
@@ -348,13 +351,13 @@ class MerchantLoginBranchTest extends TestCase
             $table->unsignedBigInteger('user_id');
             $table->timestamps();
         });
-        foreach ([11, 10] as $branchId) {
+        foreach ([11 => 11, 10 => 10, 12 => 11] as $orderId => $branchId) {
             $cartId = DB::table('cart')->insertGetId([
                 'partner_location_address_id' => $branchId,
                 'fulfillment_type' => Cart::FULFILLMENT_PICKUP,
             ]);
             DB::table('order')->insert([
-                'id' => $branchId,
+                'id' => $orderId,
                 'cart_id' => $cartId,
                 'partner_id' => $this->partnerId,
                 'order_status_id' => LibraryStatus::STATUS_ORDER_PLACED,
@@ -363,19 +366,21 @@ class MerchantLoginBranchTest extends TestCase
         }
 
         Queue::fake();
-        $this->mock(MerchantOrderReceipt::class)->shouldReceive('printJob')->once()->andReturn([]);
+        $this->mock(MerchantOrderReceipt::class)->shouldReceive('printJob')->twice()->andReturn([]);
+        $this->mock(RiderOfferDispatcher::class)->shouldReceive('cancelOrder')->once()->with(12);
         $this->merchantUser->syncRoles(['app_user']);
         $token = $this->postMerchantLogin()->assertOk()->json('access_token');
         auth()->forgetGuards();
         $this->withToken($token);
 
-        foreach (['ready-for-pickup', 'complete', 'cancel'] as $action) {
-            $this->postJson('/api/merchant/orders/11/accept', ['action' => $action])->assertForbidden();
+        foreach (['accept', 'ready-for-pickup', 'complete', 'cancel', 'reprint'] as $action) {
+            $this->postJson('/api/merchant/orders/10/'.$action, [
+                'action' => $action, 'store_location_id' => '10', 'message' => 'Customer requested cancellation.',
+            ])->assertNotFound();
         }
-        $this->postJson('/api/merchant/orders/10/accept', [
-            'action' => 'accept', 'store_location_id' => '10',
-        ])->assertNotFound();
-        $this->assertDatabaseHas('order', ['id' => 10, 'store_accepted_at' => null]);
+        $this->assertDatabaseHas('order', [
+            'id' => 10, 'store_accepted_at' => null, 'order_status_id' => LibraryStatus::STATUS_ORDER_PLACED,
+        ]);
 
         $this->postJson('/api/merchant/orders/11/accept', [
             'action' => 'accept', 'store_location_id' => '11',
@@ -384,6 +389,16 @@ class MerchantLoginBranchTest extends TestCase
             'id' => 11, 'accepted_by_store_id' => 11,
             'order_status_id' => LibraryStatus::STATUS_PROCESSING,
         ]);
+        $this->postJson('/api/merchant/orders/11/reprint')->assertOk()
+            ->assertJsonPath('print_job.id', 'order-11-reprint');
+        $this->postJson('/api/merchant/orders/11/ready-for-pickup')->assertOk()
+            ->assertJsonPath('order_status_id', LibraryStatus::STATUS_READY_FOR_PICKUP);
+        $this->postJson('/api/merchant/orders/11/complete')->assertOk()
+            ->assertJsonPath('order_status_id', LibraryStatus::STATUS_COMPLETED);
+        $this->postJson('/api/merchant/orders/11/accept', ['action' => 'complete'])->assertOk()
+            ->assertJsonPath('order_status_id', LibraryStatus::STATUS_COMPLETED);
+        $this->postJson('/api/merchant/orders/12/cancel', ['message' => 'Customer requested cancellation.'])
+            ->assertOk()->assertJsonPath('order_status_id', LibraryStatus::STATUS_CANCELLED);
     }
 
     public function test_branch_login_cannot_read_owner_statements(): void
