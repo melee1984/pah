@@ -13,6 +13,7 @@ use App\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -23,11 +24,10 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Customer app: password recovery by emailed code, and sign-in with an SMS
- * code sent to the account's mobile number. SMS goes through Semaphore's OTP
- * route (see SemaphoreSms).
+ * Customer app: SMS verification for registration and sign-in, and email
+ * verification for password recovery.
  *
- * Send-code endpoints answer the same way whether or not an account exists,
+ * Recovery and sign-in requests answer the same way whether or not an account exists,
  * so they cannot be used to discover registered emails or numbers. For an
  * unknown account nothing is sent and the challenge never accepts a code.
  */
@@ -35,12 +35,88 @@ class AccountRecoveryController extends Controller
 {
     private const LOGIN_SMS = 'Your PahatudFood login code is {otp}. It expires in 10 minutes. Never share it with anyone, including Pahatud staff.';
 
+    private const REGISTRATION_SMS = 'Your PahatudFood registration code is {otp}. It expires in 10 minutes. Never share it with anyone, including Pahatud staff.';
+
     private const PASSWORD_CHANGED_SMS = 'Your PahatudFood password was just changed and other devices were signed out. If this was not you, contact Pahatud support right away.';
 
     public function __construct(
         private CustomerOtpService $otp,
         private SemaphoreSms $sms,
     ) {}
+
+    public function sendRegistrationCode(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), ['mobile' => CustomerRegistrationRules::mobile()]);
+        if ($validator->fails()) {
+            return $this->error($validator->errors()->first(), 422, $validator->errors()->toArray());
+        }
+
+        $mobile = CustomerOtpService::normalizePhilippineMobile($request->input('mobile'));
+        $purpose = CustomerOtpService::REGISTRATION;
+
+        // Create the challenge under the lock so parallel requests share the cooldown.
+        $challenge = Cache::lock('registration-otp:'.hash('sha256', $mobile), 10)->get(function () use ($mobile, $purpose) {
+            if (! $this->sms->isOtpAvailable()) {
+                return $this->error('SMS codes are not available right now. Please try again later.', 503);
+            }
+            if ($response = $this->throttled($purpose, $mobile)) {
+                return $response;
+            }
+
+            return $this->otp->issue($purpose, 'sms', $mobile, null);
+        });
+
+        if ($challenge instanceof JsonResponse) {
+            return $challenge;
+        }
+        if ($challenge === false) {
+            return $this->error('A code request is already in progress. Please try again shortly.', 429);
+        }
+
+        [$reference, $code] = $challenge;
+        try {
+            $delivered = $this->sms->sendOtp($mobile, self::REGISTRATION_SMS, $code);
+            if ($delivered !== $code) {
+                $this->otp->replaceCode($reference, $delivered);
+            }
+        } catch (SmsDeliveryException $exception) {
+            $this->otp->discard($reference);
+            report($exception);
+
+            return $this->error('We couldn\'t send the SMS right now. Please try again.', 503);
+        }
+
+        return $this->challengeResponse($reference);
+    }
+
+    public function verifyRegistrationCode(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'challenge_id' => 'required|uuid',
+            'code' => 'required|digits:6',
+        ]);
+        if ($validator->fails()) {
+            return $this->error('Enter the 6-digit code.', 422, $validator->errors()->toArray());
+        }
+
+        return DB::transaction(function () use ($request) {
+            $result = $this->otp->check(
+                $request->input('challenge_id'),
+                CustomerOtpService::REGISTRATION,
+                $request->input('code'),
+            );
+            if (is_array($result)) {
+                return $this->error($result[1], $result[0]);
+            }
+
+            return response()->json([
+                'status' => 1,
+                'message' => 'Code confirmed.',
+                'verification_token' => $this->otp->markVerified($result),
+                'expires_in_seconds' => CustomerOtpService::REGISTRATION_WINDOW_SECONDS,
+            ]);
+        });
+    }
 
     /** POST /api/mobile/account/password/forgot  { email } */
     public function forgotPassword(Request $request): JsonResponse

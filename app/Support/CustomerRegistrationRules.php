@@ -88,7 +88,7 @@ class CustomerRegistrationRules
         return $data;
     }
 
-    private static function mobileTaken(string $mobile): bool
+    public static function mobileTaken(string $mobile): bool
     {
         return User::query()
             ->whereIn(

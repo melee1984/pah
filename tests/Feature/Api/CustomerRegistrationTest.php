@@ -6,6 +6,7 @@ use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -14,6 +15,8 @@ class CustomerRegistrationTest extends TestCase
 {
     private const HEADERS = ['X-Admin-Request' => 'apiRequestHandle001'];
 
+    private int $smsStatus = 200;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -21,6 +24,10 @@ class CustomerRegistrationTest extends TestCase
         config([
             'database.default' => 'sqlite',
             'database.connections.sqlite.database' => ':memory:',
+            'services.semaphore.enabled' => true,
+            'services.semaphore.key' => 'test-key',
+            'services.semaphore.otp_url' => 'https://semaphore.test/api/v4/otp',
+            'services.semaphore.otp_test_mode' => false,
         ]);
         DB::purge('sqlite');
         DB::reconnect('sqlite');
@@ -49,7 +56,14 @@ class CustomerRegistrationTest extends TestCase
             $table->timestamps();
         });
 
+        (require database_path('migrations/2026_12_09_000001_create_customer_otp_challenges_table.php'))->up();
         Notification::fake();
+        Http::preventStrayRequests();
+        Http::fake(['semaphore.test/*' => fn () => Http::response([[
+            'message_id' => 1,
+            'status' => 'Pending',
+            'code' => '654321',
+        ]], $this->smsStatus)]);
     }
 
     private function existingCustomer(): void
@@ -77,7 +91,9 @@ class CustomerRegistrationTest extends TestCase
 
     public function test_app_registration_stores_normalized_details(): void
     {
-        $this->postJson('/api/mobile/account/register', $this->appRegistration(), self::HEADERS)
+        $proof = $this->verifyMobile('09187654321');
+
+        $this->postJson('/api/mobile/account/register', $this->appRegistration($proof), self::HEADERS)
             ->assertOk()
             ->assertJsonPath('email', 'juan@example.com')
             ->assertJsonPath('mobile', '09187654321')
@@ -87,6 +103,80 @@ class CustomerRegistrationTest extends TestCase
         $this->assertSame('Juan', $user->firstname);
         $this->assertSame('Dela Cruz', $user->lastname);
         $this->assertTrue(Hash::check('pahatud2026', $user->password));
+        $this->assertDatabaseCount('customer_otp_challenges', 0);
+        $this->postJson('/api/mobile/account/register/verify', [
+            'challenge_id' => $proof['challenge_id'],
+            'code' => '654321',
+        ], self::HEADERS)->assertUnprocessable();
+    }
+
+    private function verifyMobile(string $mobile): array
+    {
+        $challenge = $this->postJson('/api/mobile/account/register/otp', ['mobile' => $mobile], self::HEADERS)
+            ->assertStatus(202)
+            ->assertJsonMissingPath('code')
+            ->json('challenge_id');
+
+        $token = $this->postJson('/api/mobile/account/register/verify', [
+            'challenge_id' => $challenge,
+            'code' => '654321',
+        ], self::HEADERS)->assertOk()->json('verification_token');
+
+        return ['challenge_id' => $challenge, 'verification_token' => $token];
+    }
+
+    public function test_registration_requires_valid_verification_for_the_same_mobile(): void
+    {
+        $this->postJson('/api/mobile/account/register', $this->appRegistration(), self::HEADERS)
+            ->assertUnprocessable();
+
+        $proof = $this->verifyMobile('09187654321');
+        $this->postJson('/api/mobile/account/register', $this->appRegistration([
+            'mobile' => '09181234567',
+        ] + $proof), self::HEADERS)->assertUnprocessable();
+        $this->postJson('/api/mobile/account/register', $this->appRegistration([
+            'verification_token' => str_repeat('a', 80),
+        ] + $proof), self::HEADERS)->assertUnprocessable();
+        $this->assertDatabaseCount('users', 0);
+
+        $this->travel(16)->minutes();
+        $this->postJson('/api/mobile/account/register', $this->appRegistration($proof), self::HEADERS)
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_registration_code_enforces_cooldown_and_attempt_limit(): void
+    {
+        $challenge = $this->postJson('/api/mobile/account/register/otp', [
+            'mobile' => '09187654321',
+        ], self::HEADERS)->assertStatus(202)->json('challenge_id');
+
+        $this->postJson('/api/mobile/account/register/otp', [
+            'mobile' => '+63 918 765 4321',
+        ], self::HEADERS)->assertTooManyRequests();
+        Http::assertSentCount(1);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/mobile/account/register/verify', [
+                'challenge_id' => $challenge,
+                'code' => '111111',
+            ], self::HEADERS)->assertUnprocessable();
+        }
+        $this->postJson('/api/mobile/account/register/verify', [
+            'challenge_id' => $challenge,
+            'code' => '654321',
+        ], self::HEADERS)->assertTooManyRequests();
+    }
+
+    public function test_failed_registration_sms_discards_the_challenge(): void
+    {
+        $this->smsStatus = 503;
+
+        $this->postJson('/api/mobile/account/register/otp', [
+            'mobile' => '09187654321',
+        ], self::HEADERS)->assertServiceUnavailable()->assertJsonMissingPath('challenge_id');
+        $this->assertDatabaseCount('customer_otp_challenges', 0);
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_app_registration_rejects_weak_or_invalid_input(): void
@@ -153,7 +243,11 @@ class CustomerRegistrationTest extends TestCase
 
         $this->postJson('/api/mobile/account/registration/mobile/submit', [
             'password' => 'strongpass9',
-        ] + $payload, self::HEADERS)
+        ] + $payload, self::HEADERS)->assertUnprocessable();
+
+        $this->postJson('/api/mobile/account/registration/mobile/submit', [
+            'password' => 'strongpass9',
+        ] + $this->verifyMobile($payload['mobile']) + $payload, self::HEADERS)
             ->assertOk()
             ->assertJsonPath('mobile', '09171112222');
     }

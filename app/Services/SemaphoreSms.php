@@ -41,7 +41,8 @@ class SemaphoreSms
 
     private function usesTestOtp(): bool
     {
-        return filter_var(config('services.semaphore.otp_test_mode', false), FILTER_VALIDATE_BOOLEAN);
+        return app()->environment('local', 'testing')
+            && filter_var(config('services.semaphore.otp_test_mode', false), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

@@ -20,6 +20,10 @@ class CustomerOtpService
 {
     public const TABLE = 'customer_otp_challenges';
 
+    public const REGISTRATION = 'registration';
+
+    public const REGISTRATION_WINDOW_SECONDS = 900;
+
     public const EXPIRES_IN_SECONDS = 600;
 
     public const RESEND_AFTER_SECONDS = 60;
@@ -137,6 +141,7 @@ class CustomerOtpService
         $challenge = DB::table(self::TABLE)
             ->where('reference', $reference)
             ->where('purpose', $purpose)
+            ->when($purpose === self::REGISTRATION, fn ($query) => $query->lockForUpdate())
             ->first();
 
         if (! $challenge || $challenge->verified_at || now()->greaterThan(Carbon::parse($challenge->expires_at))) {
@@ -149,7 +154,8 @@ class CustomerOtpService
 
         // A challenge created for an unknown account (to avoid revealing which
         // emails or numbers are registered) never accepts any code.
-        if (! $challenge->user_id || ! hash_equals($challenge->code_hash, self::hashCode($code))) {
+        if ((! $challenge->user_id && $purpose !== self::REGISTRATION)
+            || ! hash_equals($challenge->code_hash, self::hashCode($code))) {
             DB::table(self::TABLE)->where('id', $challenge->id)->increment('attempts');
 
             return [422, 'The verification code is incorrect.'];
@@ -158,7 +164,7 @@ class CustomerOtpService
         return $challenge;
     }
 
-    /** Marks a checked recovery challenge verified and returns its one-time token. */
+    /** Marks a checked challenge verified and returns its one-time token. */
     public function markVerified(object $challenge): string
     {
         $token = Str::random(80);
@@ -170,6 +176,29 @@ class CustomerOtpService
         ]);
 
         return $token;
+    }
+
+    /** Call inside the account creation transaction so failures restore the proof. */
+    public function consumeRegistrationVerification(string $reference, string $token, string $mobile): bool
+    {
+        $challenge = DB::table(self::TABLE)
+            ->where('purpose', self::REGISTRATION)
+            ->where('destination', $mobile)
+            ->whereNotNull('verified_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->firstWhere('reference', $reference);
+
+        if (! $challenge
+            || ! hash_equals((string) $challenge->verification_token_hash, hash('sha256', $token))
+            || Carbon::parse($challenge->verified_at)->addSeconds(self::REGISTRATION_WINDOW_SECONDS)->isPast()) {
+            return false;
+        }
+
+        $this->discard($challenge->reference);
+
+        return true;
     }
 
     /**

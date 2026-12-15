@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\User;
 
 use App\Http\Controllers\Controller;
+use App\Services\CustomerOtpService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 use Str;
@@ -339,145 +341,140 @@ class AccessController extends Controller
 
   public function registerMobile2(Request $request)
   {
-    
-    // Validations (shared with every customer sign-up path)
-    $rules = [
+    $validator = Validator::make($request->all(), [
       'fullname' => CustomerRegistrationRules::name(),
-      'email'    => CustomerRegistrationRules::email(),
-      'mobile'   => CustomerRegistrationRules::mobile(),
+      'email' => CustomerRegistrationRules::email(),
+      'mobile' => CustomerRegistrationRules::mobile(),
       'password' => CustomerRegistrationRules::password(),
-    ];
-
-    $validator = Validator::make($request->all(), $rules, CustomerRegistrationRules::messages(), [
-      'fullname' => 'name',
-    ]);
+    ], CustomerRegistrationRules::messages(), ['fullname' => 'name']);
 
     if ($validator->fails()) {
-       return response()->json([
+      return response()->json([
         'status' => 0,
-        'message' => $validator->messages()->first(),
+        'message' => $validator->errors()->first(),
       ]);
+    }
 
-    } else {
+    $input = CustomerRegistrationRules::normalized($request->only(['fullname', 'email', 'mobile']));
 
-      $input = CustomerRegistrationRules::normalized($request->only(['fullname', 'email', 'mobile']));
-
+    return $this->createVerifiedCustomer($request, $input['mobile'], function () use ($request, $input) {
       $user = new User;
       $user->firstname = $input['fullname'];
       $user->email = $input['email'];
       $user->mobile = $input['mobile'];
-      $user->password =  Hash::make($request->input('password'));
+      $user->password = Hash::make($request->input('password'));
       $user->api_token = $this->apiToken;
-      $user->save();
 
-      if($user) {
-
-         $session_id = Session::getId();
-          
-          Session::setId($session_id);
-
-          $cart = Cart::firstOrCreate([
-              'session_id' => $session_id,
-              'ip_address' => request()->ip(),
-          ]);
-
-          if ($cart) {
-              $cart->user_id = $user->id;
-              $cart->save();  
-          }
-
-        return response()->json([
-            'name'         => $user->firstname . " " . $user->lastname,
-            'firstname'    => $user->firstname,
-            'lastname'    => $user->lastname,
-            'email'        => $user->email,
-            'currency'        => 'PHP',
-            'access_token' => $this->apiToken,
-            'mobile' => $user->mobile,
-            'session_id' => $session_id,
-            'photo' => $user->avatar
-
-        ]);
-      } else {
-        return response()->json([
-            'message' => 'Registration failed, please try again.',
-        ]);
-      }
-    }
+      return $this->finishRegistration($request, $user);
+    });
   }
 
-  /**
-   * Register
-   */
-  public function register(Request $request)
+  public function registerFromMobile(Request $request)
   {
-    // Validations (shared with every customer sign-up path)
-    $rules = [
-      'firstname' => CustomerRegistrationRules::name(),
-      'lastname'  => CustomerRegistrationRules::name(),
-      'email'     => CustomerRegistrationRules::email(),
-      'mobile'    => CustomerRegistrationRules::mobile(),
-      'city'      => 'required|string|max:120',
-      'password'  => array_merge(CustomerRegistrationRules::password(), ['confirmed']),
-    ];
+    return $this->register($request, true);
+  }
 
-    $validator = Validator::make($request->all(), $rules, CustomerRegistrationRules::messages());
+  public function register(Request $request, bool $requireVerification = false)
+  {
+    $validator = Validator::make($request->all(), [
+      'firstname' => CustomerRegistrationRules::name(),
+      'lastname' => CustomerRegistrationRules::name(),
+      'email' => CustomerRegistrationRules::email(),
+      'mobile' => CustomerRegistrationRules::mobile(),
+      'city' => 'required|string|max:120',
+      'password' => array_merge(CustomerRegistrationRules::password(), ['confirmed']),
+    ], CustomerRegistrationRules::messages());
 
     if ($validator->fails()) {
-      // Validation failed
       return response()->json([
         'status' => 0,
-        'message' => $validator->messages(),
+        'message' => $validator->errors(),
       ]);
-    } else {
+    }
 
-      $input = CustomerRegistrationRules::normalized($request->only(['firstname', 'lastname', 'email', 'mobile']));
-
+    $input = CustomerRegistrationRules::normalized($request->only(['firstname', 'lastname', 'email', 'mobile']));
+    $createAccount = function () use ($request, $input) {
       $user = new User;
-      $user->lastname = $input['lastname'];
       $user->firstname = $input['firstname'];
+      $user->lastname = $input['lastname'];
       $user->email = $input['email'];
       $user->mobile = $input['mobile'];
-      $user->password =  Hash::make($request->input('password'));
+      $user->password = Hash::make($request->input('password'));
       $user->api_token = $this->apiToken;
-      $user->city  = trim($request->input('city'));
-      $user->save();
+      $user->city = trim($request->input('city'));
 
-      if($user) {
+      return $this->finishRegistration($request, $user, ['city' => $user->city]);
+    };
 
-         $session_id = Session::getId();
-          
-          Session::setId($session_id);
+    return $requireVerification
+      ? $this->createVerifiedCustomer($request, $input['mobile'], $createAccount)
+      : $createAccount();
+  }
 
-          $cart = Cart::firstOrCreate([
-              'session_id' => $session_id,
-              'ip_address' => request()->ip(),
-          ]);
+  private function createVerifiedCustomer(Request $request, string $mobile, \Closure $createAccount)
+  {
+    $error = fn () => response()->json([
+      'status' => 0,
+      'message' => 'Verify your mobile number before registering.',
+    ], 422);
 
-          if ($cart) {
-              $cart->user_id = $user->id;
-              $cart->save();  
-          }
-
-        return response()->json([
-            'name'         => $user->firstname . " " . $user->lastname,
-            'firstname'    => $user->firstname,
-            'lastname'    => $user->lastname,
-            'email'        => $user->email,
-            'city'        => $user->city,
-            'currency'        => 'PHP',
-            'access_token' => $this->apiToken,
-            'mobile' => $user->mobile,
-            'session_id' => $session_id,
-            'photo' => $user->avatar
-        ]);
-        
-      } else {
-        return response()->json([
-            'message' => 'Registration failed, please try again.',
-        ]);
-      }
+    $proof = Validator::make($request->all(), [
+      'challenge_id' => 'required|uuid',
+      'verification_token' => 'required|string|size:80',
+    ]);
+    if ($proof->fails()) {
+      return $error();
     }
+    $proof = $proof->validated();
+
+    return DB::transaction(function () use ($proof, $mobile, $createAccount, $error) {
+      if (! app(CustomerOtpService::class)->consumeRegistrationVerification(
+        $proof['challenge_id'],
+        $proof['verification_token'],
+        $mobile,
+      )) {
+        return $error();
+      }
+
+      // A different verified challenge for this number may have finished first.
+      if (CustomerRegistrationRules::mobileTaken($mobile)) {
+        return response()->json([
+          'status' => 0,
+          'message' => 'This mobile number is already registered to another account.',
+        ], 422);
+      }
+
+      return $createAccount();
+    }, 3);
+  }
+
+  private function finishRegistration(Request $request, User $user, array $extra = [])
+  {
+    if (! $user->save()) {
+      throw new \RuntimeException('Could not save the customer account.');
+    }
+
+    $sessionId = Session::getId();
+    $cart = Cart::firstOrCreate([
+      'session_id' => $sessionId,
+      'ip_address' => $request->ip(),
+    ]);
+    $cart->user_id = $user->id;
+    if (! $cart->save()) {
+      throw new \RuntimeException('Could not link the customer cart.');
+    }
+
+    return response()->json([
+      'name' => $user->firstname . " " . $user->lastname,
+      'firstname' => $user->firstname,
+      'lastname' => $user->lastname,
+      'email' => $user->email,
+      'currency' => 'PHP',
+      'access_token' => $this->apiToken,
+      'mobile' => $user->mobile,
+      'session_id' => $sessionId,
+      'photo' => $user->avatar,
+    ] + $extra);
   }
   /**
    * Logout

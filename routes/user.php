@@ -52,7 +52,7 @@ Route::group(['middleware' => 'isRequest'], function () {
         Route::get('restaurant/{partner:id}', [MobileHomeController::class, 'restaurant']);
         Route::post('account/login', [AccessController::class, 'login']);
         Route::post('account/google', [AccessController::class, 'google']);
-        Route::post('account/register', [AccessController::class, 'register'])->middleware('throttle:10,1');
+        Route::post('account/register', [AccessController::class, 'registerFromMobile'])->middleware('throttle:10,1');
         Route::post('login/submit', [AccessController::class, 'login']);
 
         // Password recovery (emailed code) and phone sign-in (SMS code).
@@ -62,11 +62,13 @@ Route::group(['middleware' => 'isRequest'], function () {
         Route::middleware('throttle:6,10')->group(function () {
             Route::post('account/password/forgot', [AccountRecoveryController::class, 'forgotPassword']);
             Route::post('account/phone/otp', [AccountRecoveryController::class, 'sendPhoneCode']);
+            Route::post('account/register/otp', [AccountRecoveryController::class, 'sendRegistrationCode']);
         });
         Route::middleware('throttle:20,10')->group(function () {
             Route::post('account/password/verify', [AccountRecoveryController::class, 'verifyPasswordCode']);
             Route::post('account/password/reset', [AccountRecoveryController::class, 'resetPassword']);
             Route::post('account/phone/login', [AccountRecoveryController::class, 'phoneLogin']);
+            Route::post('account/register/verify', [AccountRecoveryController::class, 'verifyRegistrationCode']);
         });
 
         Route::group(['middleware' => ['auth:api']], function () {
