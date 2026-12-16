@@ -188,16 +188,30 @@ class OperationsController extends Controller
             'state' => ['nullable', Rule::in(RiderApiService::AVAILABILITY_STATES)],
             'battery_percent' => ['nullable', 'integer', 'between:0,100'],
             'network_type' => ['nullable', 'string', 'max:30'],
+            'delivery_id' => ['nullable', 'uuid'],
+            'latitude' => ['required_with:longitude', 'numeric', 'between:-90,90'],
+            'longitude' => ['required_with:latitude', 'numeric', 'between:-180,180'],
+            'accuracy_meters' => ['nullable', 'numeric', 'min:0'],
+            'heading' => ['nullable', 'numeric', 'between:0,360'],
+            'speed_mps' => ['nullable', 'numeric', 'min:0'],
+            'recorded_at' => ['required_with:latitude,longitude', 'date'],
         ]);
         $rider = $this->riders->rider($request);
         $availability = $this->riders->availability($rider->id);
         $state = $validated['state'] ?? $availability->state;
+        $hasLocation = isset($validated['latitude'], $validated['longitude']);
 
-        DB::table('rider_api_availability')->where('rider_id', $rider->id)->update([
-            'state' => $state,
-            'heartbeat_at' => now(),
-            'updated_at' => now(),
-        ]);
+        DB::transaction(function () use ($rider, $state, $hasLocation, $validated) {
+            DB::table('rider_api_availability')->where('rider_id', $rider->id)->update([
+                'state' => $state,
+                'heartbeat_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            if ($hasLocation) {
+                $this->insertLocation($rider->id, $validated);
+            }
+        });
         $this->syncOnlineStatus($rider->id, $state !== 'offline');
 
         if ($state === 'available') {
@@ -208,6 +222,7 @@ class OperationsController extends Controller
             'message' => 'Availability heartbeat recorded.',
             'server_time' => now()->toISOString(),
             'next_heartbeat_seconds' => 30,
+            'location_recorded' => $hasLocation,
         ]);
     }
 

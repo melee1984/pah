@@ -7,6 +7,7 @@ use App\QuickPayCheckout;
 use App\Services\BlogImageManager;
 use App\Services\QuickPayPayments;
 use App\Services\RestaurantApplicationNotifier;
+use App\Services\RiderOfferDispatcher;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -87,3 +88,9 @@ Artisan::command('quickpay:reconcile', function (QuickPayPayments $quickPay) {
 })->purpose('Verify outstanding QuickPay checkouts and record confirmed payments');
 
 Schedule::command('quickpay:reconcile')->everyMinute()->withoutOverlapping();
+
+Artisan::command('riders:retry-unassigned-orders', function (RiderOfferDispatcher $dispatcher) {
+    $dispatcher->retryUnassignedOrders();
+})->purpose('Look for available riders for recent unassigned delivery orders');
+
+Schedule::command('riders:retry-unassigned-orders')->everyMinute()->withoutOverlapping();

@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Jobs\RedispatchRiderOffers;
 use App\Jobs\SendRiderOfferPush;
+use App\LibraryStatus;
 use App\Model\Orders\Orders;
 use App\Model\Rider\Rider as ApiRider;
 use App\Model\Riders;
@@ -11,11 +12,13 @@ use App\RiderApplication;
 use App\Services\FirebaseRiderPush;
 use App\Services\RiderDispatchStatus;
 use App\Services\RiderOfferDispatcher;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Mockery;
@@ -134,6 +137,7 @@ class FullRiderApiTest extends TestCase
     public function test_rider_can_send_a_heartbeat_and_batch_locations(): void
     {
         $token = $this->loginApprovedRider();
+        $heartbeatRecordedAt = now()->subSecond()->startOfSecond();
 
         $this->authenticated($token)
             ->putJson('/api/v1/rider/availability', ['state' => 'available'])
@@ -141,9 +145,39 @@ class FullRiderApiTest extends TestCase
             ->assertJsonPath('availability.state', 'available');
 
         $this->authenticated($token)
+            ->postJson('/api/v1/rider/availability/heartbeat', [
+                'latitude' => '10.3157000',
+                'longitude' => '123.8854000',
+                'accuracy_meters' => 10.817000389099121,
+                'heading' => 0.0,
+                'speed_mps' => 0.0,
+                'recorded_at' => $heartbeatRecordedAt->toISOString(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('next_heartbeat_seconds', 30)
+            ->assertJsonPath('location_recorded', true);
+
+        $heartbeatLocation = DB::table('rider_api_locations')->first();
+        $this->assertNotNull($heartbeatLocation);
+        $this->assertEqualsWithDelta(10.3157, (float) $heartbeatLocation->latitude, 0.0000001);
+        $this->assertEqualsWithDelta(123.8854, (float) $heartbeatLocation->longitude, 0.0000001);
+        $this->assertSame(10.82, round((float) $heartbeatLocation->accuracy_meters, 2));
+        $this->assertSame($heartbeatRecordedAt->format('Y-m-d H:i:s'), $heartbeatLocation->recorded_at);
+
+        $this->authenticated($token)
             ->postJson('/api/v1/rider/availability/heartbeat')
             ->assertOk()
-            ->assertJsonPath('next_heartbeat_seconds', 30);
+            ->assertJsonPath('location_recorded', false);
+
+        $this->authenticated($token)
+            ->postJson('/api/v1/rider/availability/heartbeat', [
+                'latitude' => 10.3158,
+                'recorded_at' => now()->toISOString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('longitude');
+
+        $this->assertDatabaseCount('rider_api_locations', 1);
 
         $this->authenticated($token)
             ->postJson('/api/v1/rider/location/batch', [
@@ -163,7 +197,7 @@ class FullRiderApiTest extends TestCase
             ->assertAccepted()
             ->assertJsonPath('accepted_count', 2);
 
-        $this->assertDatabaseCount('rider_api_locations', 2);
+        $this->assertDatabaseCount('rider_api_locations', 3);
         $this->assertDatabaseHas('rider_api_availability', ['state' => 'available']);
     }
 
@@ -783,9 +817,30 @@ class FullRiderApiTest extends TestCase
         Bus::assertDispatchedTimes(SendRiderOfferPush::class, 3);
     }
 
-    public function test_expired_offer_is_renewed_when_dispatch_is_retried(): void
+    public function test_scheduled_retry_renews_an_expired_offer_without_resending_a_live_offer(): void
     {
         Bus::fake([SendRiderOfferPush::class]);
+        Schema::create('cart', function (Blueprint $table) {
+            $table->id();
+            $table->string('fulfillment_type')->nullable();
+        });
+        Schema::create('order', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('cart_id');
+            $table->timestamp('submitted_at');
+            $table->timestamp('store_accepted_at');
+            $table->unsignedBigInteger('rider_id')->nullable();
+            $table->unsignedBigInteger('accepted_by_rider_id')->nullable();
+            $table->unsignedBigInteger('order_status_id');
+        });
+        $cartId = DB::table('cart')->insertGetId(['fulfillment_type' => 'delivery']);
+        DB::table('order')->insert([
+            'id' => 801,
+            'cart_id' => $cartId,
+            'submitted_at' => now()->subMinutes(30),
+            'store_accepted_at' => now()->subMinutes(20),
+            'order_status_id' => LibraryStatus::STATUS_PROCESSING,
+        ]);
         $this->loginApprovedRider('retry-expired-offer@example.com');
         $riderId = DB::table('rider')->latest('id')->value('id');
         DB::table('rider_api_availability')->updateOrInsert(
@@ -820,15 +875,18 @@ class FullRiderApiTest extends TestCase
             'updated_at' => now()->subMinute(),
         ]);
 
-        $order = new Orders;
-        $order->id = 801;
-        app(RiderOfferDispatcher::class)->dispatchOrder($order);
+        $this->artisan('riders:retry-unassigned-orders')->assertSuccessful();
 
         $renewed = DB::table('rider_api_offers')->where('delivery_id', $deliveryId)->first();
         $this->assertDatabaseCount('rider_api_offers', 1);
         $this->assertSame('pending', $renewed->status);
         $this->assertNotSame($expiredReference, $renewed->reference);
         $this->assertTrue(now()->lessThan($renewed->expires_at));
+        $this->assertNull(DB::table('order')->where('id', 801)->value('rider_id'));
+
+        $this->artisan('riders:retry-unassigned-orders')->assertSuccessful();
+
+        $this->assertDatabaseCount('rider_api_offers', 1);
         Bus::assertDispatchedTimes(SendRiderOfferPush::class, 1);
     }
 

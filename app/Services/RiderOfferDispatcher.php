@@ -3,12 +3,16 @@
 namespace App\Services;
 
 use App\Jobs\SendRiderOfferPush;
+use App\LibraryStatus;
+use App\Model\Cart;
 use App\Model\Orders\Orders;
 use App\Model\Rider\RiderApiLocation;
 use App\PaymentMethod;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Throwable;
 
 class RiderOfferDispatcher
 {
@@ -26,15 +30,72 @@ class RiderOfferDispatcher
         }
 
         $delivery = $this->deliveryForOrder($order);
+        $this->sendDeliveryOffers($delivery);
 
+        return $delivery->reference;
+    }
+
+    public function retryUnassignedOrders(): void
+    {
+        if (! $this->tablesAvailable() || ! Schema::hasTable('order') || ! Schema::hasTable('cart')) {
+            return;
+        }
+
+        $now = now();
+        $this->unassignedOrders()
+            ->where('store_accepted_at', '>=', $now->copy()->subDay())
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')->from('cart')
+                    ->whereColumn('cart.id', 'order.cart_id')
+                    ->where(fn ($cart) => $cart->where('fulfillment_type', Cart::FULFILLMENT_DELIVERY)
+                        ->orWhereNull('fulfillment_type')->orWhere('fulfillment_type', ''));
+            })
+            ->whereNotExists(function ($query) use ($now) {
+                $query->selectRaw('1')->from('rider_api_deliveries as delivery')
+                    ->whereColumn('delivery.legacy_order_id', 'order.id')
+                    ->where(function ($delivery) use ($now) {
+                        $delivery->whereNotNull('delivery.rider_id')
+                            ->orWhere('delivery.current_state', '!=', 'offered')
+                            ->orWhereExists(function ($offer) use ($now) {
+                                $offer->selectRaw('1')->from('rider_api_offers')
+                                    ->whereColumn('delivery_id', 'delivery.id')
+                                    ->where('status', 'pending')
+                                    ->where('expires_at', '>', $now);
+                            });
+                    });
+            })
+            ->eachById(function (Orders $order) {
+                try {
+                    $delivery = $this->deliveryForOrder($order, retry: true);
+                    if ($delivery) {
+                        $this->sendDeliveryOffers($delivery);
+                    }
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
+            });
+    }
+
+    public function dispatchDelivery(int $deliveryId): void
+    {
+        if (! $this->tablesAvailable()) {
+            return;
+        }
+
+        $delivery = DB::table('rider_api_deliveries')->where('id', $deliveryId)->first();
+        if ($delivery) {
+            $this->sendDeliveryOffers($delivery);
+        }
+    }
+
+    private function sendDeliveryOffers(object $delivery): void
+    {
         if (! $delivery->rider_id && $delivery->current_state === 'offered') {
             foreach ($this->nearbyRiderIds($delivery) as $riderId) {
                 \Log::info("Dispatching delivery {$delivery->id} to rider {$riderId}");
                 $this->offerDeliveryToRider($delivery->id, $riderId);
             }
         }
-
-        return $delivery->reference;
     }
 
     public function dispatchOrderToRider(Orders $order, int $riderId): ?string
@@ -241,7 +302,21 @@ class RiderOfferDispatcher
         });
     }
 
-    private function deliveryForOrder(Orders $order): object
+    private function unassignedOrders(): Builder
+    {
+        return Orders::query()
+            ->whereNotNull('submitted_at')
+            ->whereNotNull('store_accepted_at')
+            ->whereNull('rider_id')
+            ->whereNull('accepted_by_rider_id')
+            ->whereIn('order_status_id', [
+                LibraryStatus::STATUS_ORDER_ACCEPTED,
+                LibraryStatus::STATUS_PROCESSING,
+                LibraryStatus::STATUS_READY_FOR_PICKUP,
+            ]);
+    }
+
+    private function deliveryForOrder(Orders $order, bool $retry = false): ?object
     {
         $delivery = DB::table('rider_api_deliveries')
             ->where('legacy_order_id', $order->getKey())
@@ -251,9 +326,25 @@ class RiderOfferDispatcher
             return $delivery;
         }
 
-        $order = Orders::query()
-            ->with(['cart.address', 'cart.partnerlocation', 'cart.partner', 'user'])
-            ->findOrFail($order->getKey());
+        return DB::transaction(function () use ($order, $retry) {
+            // The merchant request and scheduled retry may try to create the same delivery.
+            $lockedOrder = ($retry ? $this->unassignedOrders() : Orders::query())
+                ->lockForUpdate()
+                ->whereKey($order->getKey());
+            $lockedOrder = $retry ? $lockedOrder->first() : $lockedOrder->firstOrFail();
+            if (! $lockedOrder) {
+                return null;
+            }
+
+            $delivery = DB::table('rider_api_deliveries')->where('legacy_order_id', $lockedOrder->getKey())->first();
+
+            return $delivery ?? $this->createDelivery($lockedOrder);
+        }, 3);
+    }
+
+    private function createDelivery(Orders $order): object
+    {
+        $order->load(['cart.address', 'cart.partnerlocation', 'cart.partner', 'user']);
         $cart = $order->cart;
         $partner = $cart?->partner ?? $order->partner;
         $pickup = $cart?->partnerlocation ?? $partner?->location;
