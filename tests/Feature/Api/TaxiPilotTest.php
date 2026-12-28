@@ -27,6 +27,7 @@ class TaxiPilotTest extends TestCase
             'database.connections.sqlite.database' => ':memory:',
             'services.google.maps_key' => 'test-general-maps-key',
             'taxi.motorcycle.google_maps_key' => 'test-taxi-maps-key',
+            'taxi.preview.routes_key' => 'test-private-route-key',
             'taxi.enabled' => true,
             'taxi.pilot_rider_ids' => [11, 12],
             'taxi.bounds' => ['south' => 10, 'north' => 11, 'west' => 123, 'east' => 124],
@@ -35,6 +36,13 @@ class TaxiPilotTest extends TestCase
         ]);
         Http::preventStrayRequests();
         Http::fake([
+            'https://routes.googleapis.com/directions/v2:computeRoutes' => Http::response([
+                'routes' => [[
+                    'distanceMeters' => 1502,
+                    'duration' => '424.1s',
+                    'polyline' => ['encodedPolyline' => '_p~iF~ps|U_ulLnnqC'],
+                ]],
+            ]),
             'https://maps.googleapis.com/maps/api/distancematrix/json*' => Http::response([
                 'status' => 'OK',
                 'rows' => [['elements' => [[
@@ -88,11 +96,13 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('fare_centavos', 7002)
             ->json('quote_id');
 
-        Http::assertSent(function ($request) {
-            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
-
-            return ($query['key'] ?? null) === 'test-taxi-maps-key';
-        });
+        Http::assertSent(fn ($request) =>
+            $request->url() === 'https://routes.googleapis.com/directions/v2:computeRoutes'
+            && $request->hasHeader('X-Goog-Api-Key', 'test-private-route-key')
+            && $request->hasHeader('X-Goog-FieldMask', 'routes.distanceMeters,routes.duration')
+            && $request['travelMode'] === 'DRIVE'
+        );
+        Http::assertSentCount(1);
 
         $this->assertDatabaseHas('taxi_quotes', [
             'id' => $quote,
@@ -141,7 +151,7 @@ class TaxiPilotTest extends TestCase
 
     public function test_motorcycle_quotes_require_a_road_distance(): void
     {
-        config(['taxi.motorcycle.google_maps_key' => null]);
+        config(['taxi.preview.routes_key' => null]);
 
         $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
             'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
@@ -159,12 +169,6 @@ class TaxiPilotTest extends TestCase
             'static_key' => 'test-static-map-key',
             'static_signing_secret' => base64_encode('test-signing-secret'),
         ]]);
-        Http::fake([
-            'https://routes.googleapis.com/directions/v2:computeRoutes' => Http::response([
-                'routes' => [['polyline' => ['encodedPolyline' => '_p~iF~ps|U_ulLnnqC']]],
-            ]),
-        ]);
-
         $url = $this->asCustomer()->postJson(self::CUSTOMER.'/route-preview', [
             'pickup' => ['latitude' => 10.32, 'longitude' => 123.91],
             'destination' => ['latitude' => 10.33, 'longitude' => 123.90],

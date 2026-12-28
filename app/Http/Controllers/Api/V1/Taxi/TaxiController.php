@@ -40,30 +40,17 @@ class TaxiController
         $maps = config('taxi.preview');
         $signingKey = base64_decode(strtr($maps['static_signing_secret'] ?? '', '-_', '+/'), true);
         $unavailable = fn () => response()->json(['map_url' => null]);
-        if (! $maps['routes_key'] || ! $maps['static_key'] || ! $signingKey) {
+        if (! $maps['static_key'] || ! $signingKey) {
             return $unavailable();
         }
 
-        $waypoint = static fn (array $point) => ['location' => ['latLng' => [
-            'latitude' => (float) $point['latitude'],
-            'longitude' => (float) $point['longitude'],
-        ]]];
-        try {
-            $response = Http::connectTimeout(3)->timeout(6)->withHeaders([
-                'X-Goog-Api-Key' => $maps['routes_key'],
-                'X-Goog-FieldMask' => 'routes.polyline.encodedPolyline',
-            ])->post('https://routes.googleapis.com/directions/v2:computeRoutes', [
-                'origin' => $waypoint($route['pickup']),
-                'destination' => $waypoint($route['destination']),
-                'travelMode' => 'DRIVE',
-                'polylineQuality' => 'OVERVIEW',
-            ]);
-        } catch (\Illuminate\Http\Client\ConnectionException) {
-            return $unavailable();
-        }
-
-        $polyline = $response->json('routes.0.polyline.encodedPolyline');
-        if (! $response->successful() || ! is_string($polyline) || $polyline === '') {
+        $routing = $this->computeGoogleRoute(
+            $route,
+            'routes.polyline.encodedPolyline',
+            ['polylineQuality' => 'OVERVIEW'],
+        );
+        $polyline = $routing['polyline']['encodedPolyline'] ?? null;
+        if (! is_string($polyline) || $polyline === '') {
             return $unavailable();
         }
 
@@ -106,17 +93,23 @@ class TaxiController
         if ($area !== null) {
             $route['service_area'] = $area;
         }
-        $metrics = DeliveryDistance::getRoadRouteMetrics(
-            $route['pickup'],
-            $route['destination'],
-            config('taxi.motorcycle.google_maps_key') ?: ($car ? config('services.google.maps_key') : null),
-        );
         if ($car) {
+            $metrics = DeliveryDistance::getRoadRouteMetrics(
+                $route['pickup'],
+                $route['destination'],
+                config('taxi.motorcycle.google_maps_key') ?: config('services.google.maps_key'),
+            );
             $fare = config('taxi.car.fare_centavos');
             $earnings = config('taxi.car.earnings_centavos');
         } else {
-            abort_if($metrics === null, 503, 'Route distance is unavailable. Please try again.');
-            $distance = $metrics['distance_meters'];
+            $routing = $this->computeGoogleRoute($route, 'routes.distanceMeters,routes.duration');
+            $distance = $routing['distanceMeters'] ?? null;
+            abort_unless(is_int($distance) && $distance >= 0, 503, 'Route distance is unavailable. Please try again.');
+            $metrics = ['distance_meters' => $distance];
+            $duration = $routing['duration'] ?? null;
+            if (is_string($duration) && preg_match('/^\d+(?:\.\d{1,9})?s$/D', $duration)) {
+                $metrics['duration_seconds'] = (int) ceil((float) substr($duration, 0, -1));
+            }
             $fare = config('taxi.motorcycle.base_fare_centavos')
                 + (int) round($distance * config('taxi.motorcycle.fare_per_km_centavos') / 1000);
             $earnings = (int) round($fare * config('taxi.motorcycle.driver_percent') / 100);
@@ -136,6 +129,35 @@ class TaxiController
         $payload = ['quote_id' => $quote['id'], 'fare_centavos' => $fare, 'currency' => 'PHP', 'expires_at' => $quote['expires_at']];
 
         return response()->json($payload + ($metrics ?? []), 201);
+    }
+
+    private function computeGoogleRoute(array $route, string $fieldMask, array $options = []): ?array
+    {
+        $key = config('taxi.preview.routes_key');
+        if (! $key) {
+            return null;
+        }
+
+        $waypoint = static fn (array $point) => ['location' => ['latLng' => [
+            'latitude' => (float) $point['latitude'],
+            'longitude' => (float) $point['longitude'],
+        ]]];
+        try {
+            $response = Http::connectTimeout(3)->timeout(6)->withHeaders([
+                'X-Goog-Api-Key' => $key,
+                'X-Goog-FieldMask' => $fieldMask,
+            ])->post('https://routes.googleapis.com/directions/v2:computeRoutes', [
+                'origin' => $waypoint($route['pickup']),
+                'destination' => $waypoint($route['destination']),
+                'travelMode' => 'DRIVE',
+            ] + $options);
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            return null;
+        }
+
+        $result = $response->json('routes.0');
+
+        return $response->successful() && is_array($result) ? $result : null;
     }
 
     public function book(Request $request): JsonResponse
