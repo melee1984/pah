@@ -37,32 +37,54 @@ class TaxiController
             'destination.longitude' => ['required', 'numeric', 'between:-180,180'],
         ]);
         $this->serviceAreaForRoute($route);
-        $baseUrl = config('taxi.routing_base_url');
-        if (! $baseUrl) {
-            return response()->json(['coordinates' => []]);
+        $maps = config('taxi.preview');
+        $signingKey = base64_decode(strtr($maps['static_signing_secret'] ?? '', '-_', '+/'), true);
+        $unavailable = fn () => response()->json(['map_url' => null]);
+        if (! $maps['routes_key'] || ! $maps['static_key'] || ! $signingKey) {
+            return $unavailable();
         }
 
-        $stops = array_map(
-            fn (array $point) => (float) $point['longitude'].','.(float) $point['latitude'],
-            [$route['pickup'], $route['destination']],
-        );
-        $url = rtrim($baseUrl, '/').'/route/v1/driving/'.implode(';', $stops);
+        $waypoint = static fn (array $point) => ['location' => ['latLng' => [
+            'latitude' => (float) $point['latitude'],
+            'longitude' => (float) $point['longitude'],
+        ]]];
         try {
-            $response = Http::connectTimeout(3)->timeout(6)->get($url, [
-                'overview' => 'simplified',
-                'geometries' => 'geojson',
-                'steps' => 'false',
+            $response = Http::connectTimeout(3)->timeout(6)->withHeaders([
+                'X-Goog-Api-Key' => $maps['routes_key'],
+                'X-Goog-FieldMask' => 'routes.polyline.encodedPolyline',
+            ])->post('https://routes.googleapis.com/directions/v2:computeRoutes', [
+                'origin' => $waypoint($route['pickup']),
+                'destination' => $waypoint($route['destination']),
+                'travelMode' => 'DRIVE',
+                'polylineQuality' => 'OVERVIEW',
             ]);
         } catch (\Illuminate\Http\Client\ConnectionException) {
-            return response()->json(['coordinates' => []]);
+            return $unavailable();
         }
 
-        $coordinates = $response->json('routes.0.geometry.coordinates');
-        if (! $response->successful() || $response->json('code') !== 'Ok' || ! is_array($coordinates)) {
-            return response()->json(['coordinates' => []]);
+        $polyline = $response->json('routes.0.polyline.encodedPolyline');
+        if (! $response->successful() || ! is_string($polyline) || $polyline === '') {
+            return $unavailable();
         }
 
-        return response()->json(['coordinates' => $coordinates]);
+        $marker = static fn (array $point, string $color, string $label) => rawurlencode(
+            'color:'.$color.'|label:'.$label.'|'.(float) $point['latitude'].','.(float) $point['longitude']
+        );
+        $path = '/maps/api/staticmap?'.http_build_query([
+            'size' => '600x300',
+            'scale' => '2',
+            'path' => 'color:0x2467D9FF|weight:5|enc:'.$polyline,
+            'key' => $maps['static_key'],
+        ], '', '&', PHP_QUERY_RFC3986)
+            .'&markers='.$marker($route['pickup'], 'blue', 'A')
+            .'&markers='.$marker($route['destination'], 'red', 'B');
+        $signature = strtr(base64_encode(hash_hmac('sha1', $path, $signingKey, true)), '+/', '-_');
+        $url = 'https://maps.googleapis.com'.$path.'&signature='.rawurlencode($signature);
+        if (strlen($url) > 16384) {
+            return $unavailable();
+        }
+
+        return response()->json(['map_url' => $url])->header('Cache-Control', 'private, no-store');
     }
 
     public function quote(Request $request): JsonResponse

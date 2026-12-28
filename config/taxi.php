@@ -46,6 +46,10 @@ return [
         'rider_ids' => $riderIds(env('PAHATUD_TAXI_CAR_RIDER_IDS', '')),
     ],
     'bounds' => $bounds,
-    'routing_base_url' => env('PAHATUD_TAXI_ROUTING_BASE_URL'),
+    'preview' => [
+        'routes_key' => env('PAHATUD_TAXI_ROUTES_API_KEY', env('GOOGLE_MAPS_KEY')),
+        'static_key' => env('PAHATUD_TAXI_MAPS_STATIC_API_KEY'),
+        'static_signing_secret' => env('PAHATUD_TAXI_MAPS_STATIC_SIGNING_SECRET'),
+    ],
     'areas' => array_intersect_key($areas, array_flip(array_map('trim', explode(',', env('PAHATUD_TAXI_SERVICE_AREAS', ''))))),
 ];

@@ -152,21 +152,32 @@ class TaxiPilotTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_route_preview_returns_road_geometry_for_both_stops(): void
+    public function test_route_preview_returns_a_signed_google_map_without_creating_a_quote(): void
     {
-        config(['taxi.routing_base_url' => 'https://routing.test']);
-        $coordinates = [[123.91, 10.32], [123.905, 10.324], [123.90, 10.33]];
+        config(['taxi.preview' => [
+            'routes_key' => 'test-private-route-key',
+            'static_key' => 'test-static-map-key',
+            'static_signing_secret' => base64_encode('test-signing-secret'),
+        ]]);
         Http::fake([
-            'https://routing.test/route/v1/driving/123.91,10.32;123.9,10.33*' => Http::response([
-                'code' => 'Ok',
-                'routes' => [['geometry' => ['coordinates' => $coordinates]]],
+            'https://routes.googleapis.com/directions/v2:computeRoutes' => Http::response([
+                'routes' => [['polyline' => ['encodedPolyline' => '_p~iF~ps|U_ulLnnqC']]],
             ]),
         ]);
 
-        $this->asCustomer()->postJson(self::CUSTOMER.'/route-preview', [
+        $url = $this->asCustomer()->postJson(self::CUSTOMER.'/route-preview', [
             'pickup' => ['latitude' => 10.32, 'longitude' => 123.91],
             'destination' => ['latitude' => 10.33, 'longitude' => 123.90],
-        ])->assertOk()->assertExactJson(['coordinates' => $coordinates]);
+        ])->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('map_url');
+        $this->assertStringStartsWith('https://maps.googleapis.com/maps/api/staticmap?', $url);
+        $this->assertStringContainsString('markers=color%3Ablue%7Clabel%3AA%7C10.32%2C123.91', $url);
+        $this->assertStringContainsString('markers=color%3Ared%7Clabel%3AB%7C10.33%2C123.9', $url);
+        $this->assertStringContainsString('path=color%3A0x2467D9FF%7Cweight%3A5%7Cenc%3A', $url);
+        $this->assertStringNotContainsString('test-private-route-key', $url);
+
+        [$signedPath, $signature] = explode('&signature=', substr($url, strlen('https://maps.googleapis.com')), 2);
+        $expected = strtr(base64_encode(hash_hmac('sha1', $signedPath, 'test-signing-secret', true)), '+/', '-_');
+        $this->assertSame($expected, rawurldecode($signature));
         Http::assertSentCount(1);
         $this->assertDatabaseCount('taxi_quotes', 0);
     }
