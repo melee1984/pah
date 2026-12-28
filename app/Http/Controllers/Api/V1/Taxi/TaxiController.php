@@ -71,7 +71,7 @@ class TaxiController
             'color:'.$color.'|label:'.$label.'|'.(float) $point['latitude'].','.(float) $point['longitude']
         );
         $path = '/maps/api/staticmap?'.http_build_query([
-            'size' => '600x300',
+            'size' => '540x450',
             'scale' => '2',
             'path' => 'color:0x2467D9FF|weight:5|enc:'.$polyline,
             'key' => $maps['static_key'],

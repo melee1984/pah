@@ -170,6 +170,7 @@ class TaxiPilotTest extends TestCase
             'destination' => ['latitude' => 10.33, 'longitude' => 123.90],
         ])->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('map_url');
         $this->assertStringStartsWith('https://maps.googleapis.com/maps/api/staticmap?', $url);
+        $this->assertStringContainsString('size=540x450', $url);
         $this->assertStringContainsString('markers=color%3Ablue%7Clabel%3AA%7C10.32%2C123.91', $url);
         $this->assertStringContainsString('markers=color%3Ared%7Clabel%3AB%7C10.33%2C123.9', $url);
         $this->assertStringContainsString('path=color%3A0x2467D9FF%7Cweight%3A5%7Cenc%3A', $url);
