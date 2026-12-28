@@ -32,7 +32,8 @@ php artisan test --filter=TaxiPilotTest
 ```
 
 Motorcycle quotes use road distance from Google Distance Matrix. Set
-`GOOGLE_MAPS_KEY` with access to that API. The fare is PHP 55 plus PHP 10 per
+`PAHATUD_TAXI_MOTORCYCLE_GOOGLE_MAPS_KEY` to a server-side key with access to that API.
+The fare is PHP 55 plus PHP 10 per
 kilometer, prorated by meter. Driver earnings are 80% of the fare, rounded to
 the nearest centavo. The motorcycle pricing variables are listed in
 `.env.example`. If routing is unavailable, the API returns HTTP 503.

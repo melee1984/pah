@@ -49,7 +49,11 @@ class TaxiController
             $fare = config('taxi.car.fare_centavos');
             $earnings = config('taxi.car.earnings_centavos');
         } else {
-            $distance = DeliveryDistance::getRoadDistanceMeters($route['pickup'], $route['destination']);
+            $distance = DeliveryDistance::getRoadDistanceMeters(
+                $route['pickup'],
+                $route['destination'],
+                config('taxi.motorcycle.google_maps_key'),
+            );
             abort_if($distance === null, 503, 'Route distance is unavailable. Please try again.');
 
             $route['distance_meters'] = $distance;

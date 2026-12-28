@@ -25,7 +25,8 @@ class TaxiPilotTest extends TestCase
             'app.key' => 'base64:'.base64_encode(random_bytes(32)),
             'database.default' => 'sqlite',
             'database.connections.sqlite.database' => ':memory:',
-            'services.google.maps_key' => 'test-maps-key',
+            'services.google.maps_key' => 'test-general-maps-key',
+            'taxi.motorcycle.google_maps_key' => 'test-taxi-maps-key',
             'taxi.enabled' => true,
             'taxi.pilot_rider_ids' => [11, 12],
             'taxi.bounds' => ['south' => 10, 'north' => 11, 'west' => 123, 'east' => 124],
@@ -82,6 +83,12 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('fare_centavos', 7002)
             ->json('quote_id');
 
+        Http::assertSent(function ($request) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return ($query['key'] ?? null) === 'test-taxi-maps-key';
+        });
+
         $this->assertDatabaseHas('taxi_quotes', [
             'id' => $quote,
             'fare_centavos' => 7002,
@@ -127,7 +134,7 @@ class TaxiPilotTest extends TestCase
 
     public function test_motorcycle_quotes_require_a_road_distance(): void
     {
-        config(['services.google.maps_key' => null]);
+        config(['taxi.motorcycle.google_maps_key' => null]);
 
         $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
             'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],

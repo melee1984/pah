@@ -35,6 +35,7 @@ return [
     'enabled' => (bool) env('PAHATUD_TAXI_ENABLED', false),
     'pilot_rider_ids' => $pilotRiders,
     'motorcycle' => [
+        'google_maps_key' => env('PAHATUD_TAXI_MOTORCYCLE_GOOGLE_MAPS_KEY'),
         'base_fare_centavos' => (int) env('PAHATUD_TAXI_MOTORCYCLE_BASE_FARE_CENTAVOS', 5500),
         'fare_per_km_centavos' => (int) env('PAHATUD_TAXI_MOTORCYCLE_FARE_PER_KM_CENTAVOS', 1000),
         'driver_percent' => (int) env('PAHATUD_TAXI_MOTORCYCLE_DRIVER_PERCENT', 80),

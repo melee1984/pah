@@ -121,9 +121,8 @@ class DeliveryDistance extends Model
 		return $results;
 	}
 
-	public static function getRoadDistanceMeters(array $origin, array $destination): ?int
+	public static function getRoadDistanceMeters(array $origin, array $destination, ?string $apiKey): ?int
 	{
-		$apiKey = config('services.google.maps_key');
 		if (empty($apiKey) || !self::reserveDistanceMatrixElements(1)) {
 			return null;
 		}
