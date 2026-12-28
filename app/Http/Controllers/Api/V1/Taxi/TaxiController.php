@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 class TaxiController
@@ -24,6 +25,44 @@ class TaxiController
             'areas' => $areas,
             'car_enabled' => $this->carEnabled(),
         ]);
+    }
+
+    public function routePreview(Request $request): JsonResponse
+    {
+        $this->enabled();
+        $route = $request->validate([
+            'pickup.latitude' => ['required', 'numeric', 'between:-90,90'],
+            'pickup.longitude' => ['required', 'numeric', 'between:-180,180'],
+            'destination.latitude' => ['required', 'numeric', 'between:-90,90'],
+            'destination.longitude' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+        $this->serviceAreaForRoute($route);
+        $baseUrl = config('taxi.routing_base_url');
+        if (! $baseUrl) {
+            return response()->json(['coordinates' => []]);
+        }
+
+        $stops = array_map(
+            fn (array $point) => (float) $point['longitude'].','.(float) $point['latitude'],
+            [$route['pickup'], $route['destination']],
+        );
+        $url = rtrim($baseUrl, '/').'/route/v1/driving/'.implode(';', $stops);
+        try {
+            $response = Http::connectTimeout(3)->timeout(6)->get($url, [
+                'overview' => 'simplified',
+                'geometries' => 'geojson',
+                'steps' => 'false',
+            ]);
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            return response()->json(['coordinates' => []]);
+        }
+
+        $coordinates = $response->json('routes.0.geometry.coordinates');
+        if (! $response->successful() || $response->json('code') !== 'Ok' || ! is_array($coordinates)) {
+            return response()->json(['coordinates' => []]);
+        }
+
+        return response()->json(['coordinates' => $coordinates]);
     }
 
     public function quote(Request $request): JsonResponse
@@ -45,22 +84,22 @@ class TaxiController
         if ($area !== null) {
             $route['service_area'] = $area;
         }
+        $metrics = DeliveryDistance::getRoadRouteMetrics(
+            $route['pickup'],
+            $route['destination'],
+            config('taxi.motorcycle.google_maps_key') ?: ($car ? config('services.google.maps_key') : null),
+        );
         if ($car) {
             $fare = config('taxi.car.fare_centavos');
             $earnings = config('taxi.car.earnings_centavos');
         } else {
-            $distance = DeliveryDistance::getRoadDistanceMeters(
-                $route['pickup'],
-                $route['destination'],
-                config('taxi.motorcycle.google_maps_key'),
-            );
-            abort_if($distance === null, 503, 'Route distance is unavailable. Please try again.');
-
-            $route['distance_meters'] = $distance;
+            abort_if($metrics === null, 503, 'Route distance is unavailable. Please try again.');
+            $distance = $metrics['distance_meters'];
             $fare = config('taxi.motorcycle.base_fare_centavos')
                 + (int) round($distance * config('taxi.motorcycle.fare_per_km_centavos') / 1000);
             $earnings = (int) round($fare * config('taxi.motorcycle.driver_percent') / 100);
         }
+        $route += $metrics ?? [];
 
         $quote = [
             'id' => (string) Str::uuid(),
@@ -74,7 +113,7 @@ class TaxiController
 
         $payload = ['quote_id' => $quote['id'], 'fare_centavos' => $fare, 'currency' => 'PHP', 'expires_at' => $quote['expires_at']];
 
-        return response()->json($payload + Arr::only($route, ['distance_meters']), 201);
+        return response()->json($payload + ($metrics ?? []), 201);
     }
 
     public function book(Request $request): JsonResponse
@@ -425,7 +464,7 @@ class TaxiController
             'destination' => $masked ? null : $route['destination']['label'],
             'fare_centavos' => $quote->fare_centavos, 'earnings_centavos' => $quote->earnings_centavos,
             'expires_at' => now()->parse($trip->search_deadline)->toIso8601String(),
-        ];
+        ] + ($masked ? [] : Arr::only($route, ['distance_meters', 'duration_seconds']));
     }
 
     private function payload(object $trip): array

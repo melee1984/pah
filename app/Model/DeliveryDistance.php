@@ -121,7 +121,8 @@ class DeliveryDistance extends Model
 		return $results;
 	}
 
-	public static function getRoadDistanceMeters(array $origin, array $destination, ?string $apiKey): ?int
+	/** @return array{distance_meters: int, duration_seconds?: int}|null */
+	public static function getRoadRouteMetrics(array $origin, array $destination, ?string $apiKey): ?array
 	{
 		if (empty($apiKey) || !self::reserveDistanceMatrixElements(1)) {
 			return null;
@@ -152,7 +153,13 @@ class DeliveryDistance extends Model
 			return null;
 		}
 
-		return $distance;
+		$duration = $response->json('rows.0.elements.0.duration.value');
+		$metrics = ['distance_meters' => $distance];
+		if (is_int($duration) && $duration >= 0) {
+			$metrics['duration_seconds'] = $duration;
+		}
+
+		return $metrics;
 	}
 
 	private static function reserveDistanceMatrixElements(int $elementCount): bool

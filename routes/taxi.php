@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1/taxi')->middleware('isRequest')->group(function () {
     Route::prefix('customer')->middleware(['auth:api', 'throttle:60,1'])->group(function () {
         Route::get('service-areas', [TaxiController::class, 'serviceAreas']);
+        Route::post('route-preview', [TaxiController::class, 'routePreview']);
         Route::post('quotes', [TaxiController::class, 'quote']);
         Route::post('trips', [TaxiController::class, 'book']);
         Route::get('trips/current', [TaxiController::class, 'customerCurrent']);

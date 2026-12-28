@@ -37,7 +37,11 @@ class TaxiPilotTest extends TestCase
         Http::fake([
             'https://maps.googleapis.com/maps/api/distancematrix/json*' => Http::response([
                 'status' => 'OK',
-                'rows' => [['elements' => [['status' => 'OK', 'distance' => ['value' => 1502]]]]],
+                'rows' => [['elements' => [[
+                    'status' => 'OK',
+                    'distance' => ['value' => 1502],
+                    'duration' => ['value' => 425],
+                ]]]],
             ]),
         ]);
         DB::purge('sqlite');
@@ -80,6 +84,7 @@ class TaxiPilotTest extends TestCase
             'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
         ])->assertCreated()
             ->assertJsonPath('distance_meters', 1502)
+            ->assertJsonPath('duration_seconds', 425)
             ->assertJsonPath('fare_centavos', 7002)
             ->json('quote_id');
 
@@ -129,6 +134,8 @@ class TaxiPilotTest extends TestCase
 
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")
             ->assertOk()->assertJsonPath('trip.status', 'completed')
+            ->assertJsonPath('trip.booking.distance_meters', 1502)
+            ->assertJsonPath('trip.booking.duration_seconds', 425)
             ->assertJsonPath('trip.pickup_pin', null);
     }
 
@@ -143,6 +150,25 @@ class TaxiPilotTest extends TestCase
 
         $this->assertDatabaseCount('taxi_quotes', 0);
         Http::assertNothingSent();
+    }
+
+    public function test_route_preview_returns_road_geometry_for_both_stops(): void
+    {
+        config(['taxi.routing_base_url' => 'https://routing.test']);
+        $coordinates = [[123.91, 10.32], [123.905, 10.324], [123.90, 10.33]];
+        Http::fake([
+            'https://routing.test/route/v1/driving/123.91,10.32;123.9,10.33*' => Http::response([
+                'code' => 'Ok',
+                'routes' => [['geometry' => ['coordinates' => $coordinates]]],
+            ]),
+        ]);
+
+        $this->asCustomer()->postJson(self::CUSTOMER.'/route-preview', [
+            'pickup' => ['latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertOk()->assertExactJson(['coordinates' => $coordinates]);
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('taxi_quotes', 0);
     }
 
     public function test_car_quotes_infer_the_area_and_only_offer_to_car_riders(): void
@@ -180,8 +206,12 @@ class TaxiPilotTest extends TestCase
             'destination' => ['label' => 'Davao City', 'latitude' => 7.1, 'longitude' => 125.6],
         ]))->assertUnprocessable();
         $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)
-            ->assertCreated()->assertJsonPath('fare_centavos', 15000)->json('quote_id');
-        Http::assertNothingSent();
+            ->assertCreated()
+            ->assertJsonPath('fare_centavos', 15000)
+            ->assertJsonPath('distance_meters', 1502)
+            ->assertJsonPath('duration_seconds', 425)
+            ->json('quote_id');
+        Http::assertSentCount(1);
         $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
             ->assertOk()->assertJsonPath('trip.status', 'searching');
         $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);

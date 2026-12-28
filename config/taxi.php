@@ -46,5 +46,6 @@ return [
         'rider_ids' => $riderIds(env('PAHATUD_TAXI_CAR_RIDER_IDS', '')),
     ],
     'bounds' => $bounds,
+    'routing_base_url' => env('PAHATUD_TAXI_ROUTING_BASE_URL'),
     'areas' => array_intersect_key($areas, array_flip(array_map('trim', explode(',', env('PAHATUD_TAXI_SERVICE_AREAS', ''))))),
 ];
