@@ -35,12 +35,15 @@ class TaxiController
             'pickup.longitude' => ['required', 'numeric', 'between:-180,180'],
             'destination.latitude' => ['required', 'numeric', 'between:-90,90'],
             'destination.longitude' => ['required', 'numeric', 'between:-180,180'],
+            'interactive' => ['sometimes', 'boolean'],
         ]);
         $this->serviceAreaForRoute($route);
         $maps = config('taxi.preview');
         $signingKey = base64_decode(strtr($maps['static_signing_secret'] ?? '', '-_', '+/'), true);
+        $interactive = $request->boolean('interactive');
+        $canSign = $maps['static_key'] && $signingKey;
         $unavailable = fn () => response()->json(['map_url' => null]);
-        if (! $maps['static_key'] || ! $signingKey) {
+        if (! $interactive && ! $canSign) {
             return $unavailable();
         }
 
@@ -54,6 +57,18 @@ class TaxiController
             return $unavailable();
         }
 
+        $preview = [
+            'map_url' => $canSign ? $this->signedPreviewUrl($route, $polyline, $maps['static_key'], $signingKey) : null,
+        ];
+        if ($interactive) {
+            $preview['encoded_polyline'] = $polyline;
+        }
+
+        return response()->json($preview)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function signedPreviewUrl(array $route, string $polyline, string $staticKey, string $signingKey): ?string
+    {
         $marker = static fn (array $point, string $color, string $label) => rawurlencode(
             'color:'.$color.'|label:'.$label.'|'.(float) $point['latitude'].','.(float) $point['longitude']
         );
@@ -61,17 +76,13 @@ class TaxiController
             'size' => '540x450',
             'scale' => '2',
             'path' => 'color:0x2467D9FF|weight:5|enc:'.$polyline,
-            'key' => $maps['static_key'],
+            'key' => $staticKey,
         ], '', '&', PHP_QUERY_RFC3986)
             .'&markers='.$marker($route['pickup'], 'blue', 'A')
             .'&markers='.$marker($route['destination'], 'red', 'B');
         $signature = strtr(base64_encode(hash_hmac('sha1', $path, $signingKey, true)), '+/', '-_');
         $url = 'https://maps.googleapis.com'.$path.'&signature='.rawurlencode($signature);
-        if (strlen($url) > 16384) {
-            return $unavailable();
-        }
-
-        return response()->json(['map_url' => $url])->header('Cache-Control', 'private, no-store');
+        return strlen($url) <= 16384 ? $url : null;
     }
 
     public function quote(Request $request): JsonResponse

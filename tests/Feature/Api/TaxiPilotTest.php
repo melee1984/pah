@@ -172,7 +172,10 @@ class TaxiPilotTest extends TestCase
         $url = $this->asCustomer()->postJson(self::CUSTOMER.'/route-preview', [
             'pickup' => ['latitude' => 10.32, 'longitude' => 123.91],
             'destination' => ['latitude' => 10.33, 'longitude' => 123.90],
-        ])->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('map_url');
+            'interactive' => true,
+        ])->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('encoded_polyline', '_p~iF~ps|U_ulLnnqC')
+            ->json('map_url');
         $this->assertStringStartsWith('https://maps.googleapis.com/maps/api/staticmap?', $url);
         $this->assertStringContainsString('size=540x450', $url);
         $this->assertStringContainsString('markers=color%3Ablue%7Clabel%3AA%7C10.32%2C123.91', $url);
