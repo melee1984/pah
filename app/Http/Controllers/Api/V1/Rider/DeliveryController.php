@@ -103,7 +103,7 @@ class DeliveryController extends Controller
         $result = DB::transaction(function () use ($rider, $offer) {
             // Serialize accept attempts for this rider, including attempts for
             // different deliveries, so the active-delivery limit is authoritative.
-            DB::table('rider')->where('id', $rider->id)->lockForUpdate()->first();
+            $this->guardAgainstActiveTaxiTrip((int) $rider->id);
 
             $record = DB::table('rider_api_offers')
                 ->where('rider_id', $rider->id)
@@ -871,6 +871,8 @@ class DeliveryController extends Controller
         $riderId = $this->riders->rider($request)->id;
 
         [$acceptedOrder, $delivery] = DB::transaction(function () use ($riderId, $order) {
+            $this->guardAgainstActiveTaxiTrip((int) $riderId);
+
             $lockedOrder = Orders::query()
                 ->whereKey($order->getKey())
                 ->lockForUpdate()
@@ -1135,6 +1137,16 @@ class DeliveryController extends Controller
             ],
             'delivery' => $delivery ? $this->deliveryData($delivery) : null,
         ]);
+    }
+
+    private function guardAgainstActiveTaxiTrip(int $riderId): void
+    {
+        DB::table('rider')->where('id', $riderId)->lockForUpdate()->first();
+
+        if (config('taxi.enabled') && in_array($riderId, config('taxi.pilot_rider_ids', []), true)) {
+            abort_if(DB::table('taxi_trips')->where('active_rider_id', $riderId)
+                ->lockForUpdate()->first(['id']), 409, 'Finish your active taxi trip first.');
+        }
     }
 
     private function claimOrderDelivery(Orders $order, int $riderId): ?object

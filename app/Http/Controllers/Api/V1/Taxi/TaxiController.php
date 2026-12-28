@@ -1,0 +1,346 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Taxi;
+
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class TaxiController
+{
+    public function quote(Request $request): JsonResponse
+    {
+        $this->enabled();
+        $rules = [];
+        foreach (['pickup', 'destination'] as $point) {
+            $rules["$point.label"] = ['required', 'string', 'max:200'];
+            $rules["$point.latitude"] = ['required', 'numeric', 'between:-90,90'];
+            $rules["$point.longitude"] = ['required', 'numeric', 'between:-180,180'];
+        }
+        $route = $request->validate($rules);
+        $bounds = config('taxi.bounds');
+        abort_unless(count(array_filter($bounds, 'is_numeric')) === 4
+            && $bounds['south'] < $bounds['north'] && $bounds['west'] < $bounds['east'], 503, 'Taxi service zone is unavailable.');
+        foreach ($route as $point) {
+            abort_if($point['latitude'] < $bounds['south'] || $point['latitude'] > $bounds['north']
+                || $point['longitude'] < $bounds['west'] || $point['longitude'] > $bounds['east'], 422, 'Both stops must be in the taxi service zone.');
+        }
+        $quote = [
+            'id' => (string) Str::uuid(),
+            'customer_id' => $request->user()->getAuthIdentifier(),
+            'route' => json_encode($route, JSON_THROW_ON_ERROR),
+            'fare_centavos' => config('taxi.fare_centavos'),
+            'earnings_centavos' => config('taxi.earnings_centavos'),
+            'expires_at' => now()->addMinutes(5),
+        ];
+        DB::table('taxi_quotes')->insert($quote);
+
+        return response()->json(['quote_id' => $quote['id'], 'fare_centavos' => $quote['fare_centavos'], 'currency' => 'PHP', 'expires_at' => $quote['expires_at']], 201);
+    }
+
+    public function book(Request $request): JsonResponse
+    {
+        $this->enabled();
+        $data = $request->validate(['quote_id' => ['required', 'uuid']]);
+        $customer = $request->user()->getAuthIdentifier();
+        $this->expireSearches();
+        $trip = DB::transaction(function () use ($data, $customer, $request) {
+            $request->user()->newQuery()->whereKey($customer)->lockForUpdate()->firstOrFail();
+            $quote = DB::table('taxi_quotes')->where('id', $data['quote_id'])->where('customer_id', $customer)->first();
+            abort_unless($quote, 404);
+            $existing = DB::table('taxi_trips')->where('quote_id', $quote->id)->first();
+            if ($existing) {
+                return $existing;
+            }
+            abort_if(now()->greaterThanOrEqualTo($quote->expires_at), 409, 'This quote has expired.');
+            abort_if(DB::table('taxi_trips')->where('active_customer_id', $customer)->exists(), 409, 'You already have an active taxi trip.');
+
+            $riders = DB::table('taxi_driver_availability')->where('online', true)
+                ->whereIn('rider_id', config('taxi.pilot_rider_ids'))
+                ->where('updated_at', '>', now()->subSeconds(30))
+                ->whereNotIn('rider_id', DB::table('taxi_trips')->whereNotNull('active_rider_id')->select('active_rider_id'))
+                ->whereNotIn('rider_id', DB::table('rider_api_deliveries')->whereNotNull('rider_id')
+                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->select('rider_id'))
+                ->orderByDesc('updated_at')->limit(10)->pluck('rider_id');
+            $id = (string) Str::uuid();
+            $now = now();
+            DB::table('taxi_trips')->insert([
+                'id' => $id, 'quote_id' => $quote->id, 'customer_id' => $customer,
+                'active_customer_id' => $riders->isEmpty() ? null : $customer,
+                'status' => $riders->isEmpty() ? 'no_driver' : 'searching',
+                'search_deadline' => $now->copy()->addMinutes(2),
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            foreach ($riders as $rider) {
+                DB::table('taxi_offers')->insert([
+                    'id' => (string) Str::uuid(), 'trip_id' => $id,
+                    'rider_id' => $rider, 'status' => 'pending',
+                ]);
+            }
+            $trip = $this->trip($id);
+            $this->event($id, $trip->status);
+
+            return $trip;
+        }, 3);
+
+        return $this->customerResponse($trip);
+    }
+
+    public function customerCurrent(Request $request): JsonResponse
+    {
+        $this->enabled();
+        $this->expireSearches();
+        $trip = DB::table('taxi_trips')->where('active_customer_id', $request->user()->getAuthIdentifier())->first();
+
+        return $trip ? $this->customerResponse($trip) : response()->json(['trip' => null]);
+    }
+
+    public function customerTrip(Request $request, string $trip): JsonResponse
+    {
+        $this->enabled();
+        $this->expireSearches();
+
+        return $this->customerResponse($this->ownedTrip($request, $trip));
+    }
+
+    public function customerCancel(Request $request, string $trip): JsonResponse
+    {
+        $this->enabled();
+        $record = DB::transaction(function () use ($request, $trip) {
+            $record = $this->ownedTrip($request, $trip, true);
+            if ($record->status === 'cancelled') {
+                return $record;
+            }
+            abort_unless(in_array($record->status, ['searching', 'assigned', 'arrived'], true), 409, 'This trip can no longer be cancelled.');
+            $this->transition($record, 'cancelled');
+            DB::table('taxi_offers')->where('trip_id', $trip)->where('status', 'pending')->update(['status' => 'closed']);
+
+            return $this->trip($trip);
+        }, 3);
+
+        return $this->customerResponse($record);
+    }
+
+    public function driverState(Request $request): JsonResponse
+    {
+        $rider = $this->driver($request);
+        $this->expireSearches();
+        $online = DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true);
+        $available = (bool) $online->update(['updated_at' => now()]);
+        // An update may report zero affected rows when the heartbeat timestamp is unchanged.
+        $available = $available || $online->exists();
+        $trip = DB::table('taxi_trips')->where('active_rider_id', $rider)->first();
+        $offer = $available && ! $trip
+            ? DB::table('taxi_offers')->join('taxi_trips', 'taxi_trips.id', '=', 'taxi_offers.trip_id')
+                ->where('taxi_offers.rider_id', $rider)->where('taxi_offers.status', 'pending')
+                ->where('taxi_trips.status', 'searching')->where('search_deadline', '>', now())
+                ->orderBy('taxi_trips.created_at')->first(['taxi_offers.id', 'taxi_offers.trip_id'])
+            : null;
+
+        return response()->json([
+            'online' => $available,
+            'offer' => $offer ? $this->booking($this->trip($offer->trip_id), $offer->id, true) : null,
+            'trip' => $trip ? $this->payload($trip) : null,
+        ]);
+    }
+
+    public function availability(Request $request): JsonResponse
+    {
+        $rider = $this->driver($request);
+        $data = $request->validate(['online' => ['required', 'boolean']]);
+        DB::transaction(function () use ($rider, $data) {
+            $this->lockRider($rider);
+            abort_if(! $data['online'] && DB::table('taxi_trips')->where('active_rider_id', $rider)->exists(), 409, 'Finish the current trip before going offline.');
+            DB::table('taxi_driver_availability')->upsert(
+                [['rider_id' => $rider, 'online' => $data['online'], 'updated_at' => now()]],
+                ['rider_id'],
+                ['online', 'updated_at'],
+            );
+        }, 3);
+
+        return $this->driverState($request);
+    }
+
+    public function accept(Request $request, string $offer): JsonResponse
+    {
+        $rider = $this->driver($request);
+        $trip = DB::transaction(function () use ($rider, $offer) {
+            $this->lockRider($rider);
+            $record = $this->ownedOffer($rider, $offer);
+            $trip = $this->trip($record->trip_id, true);
+            $record = $this->ownedOffer($rider, $offer, true);
+            if ($record->status === 'accepted' && (int) $trip->rider_id === $rider) {
+                return $trip;
+            }
+            abort_unless($record->status === 'pending' && $trip->status === 'searching'
+                && now()->lessThan($trip->search_deadline), 409, 'This offer is no longer available.');
+            abort_unless(DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists(), 409, 'Go online to accept offers.');
+            abort_if(DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
+                || DB::table('rider_api_deliveries')->where('rider_id', $rider)
+                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->lockForUpdate()->first(['id']),
+                409, 'Finish your active assignment first.');
+            DB::table('taxi_offers')->where('trip_id', $trip->id)->where('status', 'pending')->update(['status' => 'closed']);
+            DB::table('taxi_offers')->where('id', $offer)->update(['status' => 'accepted']);
+            $this->transition($trip, 'assigned', [
+                'rider_id' => $rider, 'active_rider_id' => $rider,
+                'pickup_pin' => Crypt::encryptString((string) random_int(1000, 9999)),
+            ]);
+
+            return $this->trip($trip->id);
+        }, 3);
+
+        return response()->json(['trip' => $this->payload($trip)]);
+    }
+
+    public function decline(Request $request, string $offer): JsonResponse
+    {
+        $rider = $this->driver($request);
+        DB::transaction(function () use ($rider, $offer) {
+            $record = $this->ownedOffer($rider, $offer);
+            $trip = $this->trip($record->trip_id, true);
+            DB::table('taxi_offers')->where('id', $offer)->where('status', 'pending')->update(['status' => 'declined']);
+            if ($trip->status === 'searching' && ! DB::table('taxi_offers')
+                ->where('trip_id', $trip->id)->where('status', 'pending')->exists()) {
+                $this->transition($trip, 'no_driver');
+            }
+        }, 3);
+
+        return $this->driverState($request);
+    }
+
+    public function action(Request $request, string $trip, string $action): JsonResponse
+    {
+        $rider = $this->driver($request);
+        $pin = $action === 'start' ? $request->validate(['pin' => ['required', 'digits:4']])['pin'] : null;
+        $result = DB::transaction(function () use ($trip, $action, $rider, $pin) {
+            $record = $this->trip($trip, true);
+            abort_unless((int) $record->rider_id === $rider, 404);
+            [$from, $to] = match ($action) {
+                'arrive' => [['assigned'], 'arrived'],
+                'start' => [['arrived'], 'in_progress'],
+                'complete' => [['in_progress'], 'completed'],
+                'cancel' => [['assigned', 'arrived'], 'cancelled'],
+            };
+            if ($record->status === $to) {
+                return $record;
+            }
+            abort_unless(in_array($record->status, $from, true), 409, 'This action is unavailable in the current trip state.');
+            if ($action === 'start') {
+                abort_if($record->failed_pin_attempts >= 5, 429, 'Pickup verification is locked. Cancel the trip and contact support.');
+                if (! hash_equals(Crypt::decryptString($record->pickup_pin), (string) $pin)) {
+                    DB::table('taxi_trips')->where('id', $trip)->increment('failed_pin_attempts');
+
+                    return null;
+                }
+            }
+            $this->transition($record, $to, $action === 'start' ? ['pickup_pin' => null] : []);
+
+            return $this->trip($trip);
+        }, 3);
+        abort_unless($result, 422, 'The pickup PIN is incorrect.');
+
+        return response()->json(['trip' => $this->payload($result)]);
+    }
+
+    private function enabled(): void
+    {
+        abort_unless(config('taxi.enabled'), 404);
+    }
+
+    private function driver(Request $request): int
+    {
+        $this->enabled();
+        $rider = (int) $request->attributes->get('rider')->id;
+        abort_unless(in_array($rider, config('taxi.pilot_rider_ids'), true), 403, 'Your account is not enrolled in the taxi pilot.');
+
+        return $rider;
+    }
+
+    private function lockRider(int $rider): void
+    {
+        abort_unless(DB::table('rider')->where('id', $rider)->lockForUpdate()->first(['id']), 404);
+    }
+
+    private function trip(string $id, bool $lock = false): object
+    {
+        $record = DB::table('taxi_trips')->where('id', $id)->when($lock, fn ($query) => $query->lockForUpdate())->first();
+        abort_unless($record, 404);
+
+        return $record;
+    }
+
+    private function ownedTrip(Request $request, string $id, bool $lock = false): object
+    {
+        $record = $this->trip($id, $lock);
+        abort_unless((int) $record->customer_id === (int) $request->user()->getAuthIdentifier(), 404);
+
+        return $record;
+    }
+
+    private function ownedOffer(int $rider, string $offer, bool $lock = false): object
+    {
+        $record = DB::table('taxi_offers')->where('id', $offer)->where('rider_id', $rider)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first();
+        abort_unless($record, 404);
+
+        return $record;
+    }
+
+    private function expireSearches(): void
+    {
+        $ids = DB::table('taxi_trips')->where('status', 'searching')->where('search_deadline', '<=', now())->limit(50)->pluck('id');
+        foreach ($ids as $id) {
+            DB::transaction(function () use ($id) {
+                $trip = $this->trip($id, true);
+                if ($trip->status === 'searching') {
+                    $this->transition($trip, 'no_driver');
+                    DB::table('taxi_offers')->where('trip_id', $id)->where('status', 'pending')->update(['status' => 'closed']);
+                }
+            }, 3);
+        }
+    }
+
+    private function transition(object $trip, string $status, array $extra = []): void
+    {
+        if (in_array($status, ['completed', 'cancelled', 'no_driver'], true)) {
+            $extra += ['active_rider_id' => null, 'active_customer_id' => null, 'pickup_pin' => null];
+        }
+        DB::table('taxi_trips')->where('id', $trip->id)->update($extra + ['status' => $status, 'updated_at' => now()]);
+        $this->event($trip->id, $status);
+    }
+
+    private function event(string $trip, string $status): void
+    {
+        DB::table('taxi_trip_events')->insert(['trip_id' => $trip, 'status' => $status, 'created_at' => now()]);
+    }
+
+    private function booking(object $trip, ?string $offer = null, bool $masked = false): array
+    {
+        $quote = DB::table('taxi_quotes')->where('id', $trip->quote_id)->first();
+        $route = json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR);
+
+        return [
+            'id' => $offer ?? $trip->id, 'trip_id' => $trip->id,
+            'pickup' => $route['pickup']['label'],
+            'destination' => $masked ? null : $route['destination']['label'],
+            'fare_centavos' => $quote->fare_centavos, 'earnings_centavos' => $quote->earnings_centavos,
+            'expires_at' => now()->parse($trip->search_deadline)->toIso8601String(),
+        ];
+    }
+
+    private function payload(object $trip): array
+    {
+        return ['id' => $trip->id, 'status' => $trip->status, 'booking' => $this->booking($trip)];
+    }
+
+    private function customerResponse(object $trip): JsonResponse
+    {
+        $payload = $this->payload($trip);
+        unset($payload['booking']['earnings_centavos']);
+        $payload['pickup_pin'] = $trip->pickup_pin ? Crypt::decryptString($trip->pickup_pin) : null;
+
+        return response()->json(['trip' => $payload])->header('Cache-Control', 'no-store');
+    }
+}

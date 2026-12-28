@@ -95,7 +95,6 @@
         <ul class="error-links">
             @foreach ([
                 ['aboutus', 'About PahatudFood', 'Get to know our story and how we connect local communities.', '/about-us'],
-                ['restaurant.show', 'Restaurants', 'Explore local restaurants and find your next favorite meal.', '/restaurants'],
                 ['bepartner', 'Become a partner', 'Learn how your business can grow with PahatudFood.', '/be-partner'],
                 ['contactus', 'Contact us', 'Get in touch with our team for questions and support.', '/contact-us'],
                 ['home', 'Homepage', 'Start here to explore food, shops, and local delivery services.', '/'],

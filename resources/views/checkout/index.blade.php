@@ -11,7 +11,7 @@
 			<p class="text-muted mb-4 text-center">
 				Looks like you haven’t added anything to your basket yet.
 			</p>
-			<a href="{{ route('restaurant.show') }}" class="btn btn-pahatud mt-4">
+			<a href="{{ route('home') }}" class="btn btn-pahatud mt-4">
 				Start Shopping
 			</a>
 		</section>
