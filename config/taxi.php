@@ -34,8 +34,16 @@ $areas = [
 return [
     'enabled' => (bool) env('PAHATUD_TAXI_ENABLED', false),
     'pilot_rider_ids' => $pilotRiders,
-    'fare_centavos' => 9500,
-    'earnings_centavos' => 7600,
+    'motorcycle' => [
+        'base_fare_centavos' => (int) env('PAHATUD_TAXI_MOTORCYCLE_BASE_FARE_CENTAVOS', 5500),
+        'fare_per_km_centavos' => (int) env('PAHATUD_TAXI_MOTORCYCLE_FARE_PER_KM_CENTAVOS', 1000),
+        'driver_percent' => (int) env('PAHATUD_TAXI_MOTORCYCLE_DRIVER_PERCENT', 80),
+    ],
+    'car' => [
+        'fare_centavos' => (int) env('PAHATUD_TAXI_CAR_FARE_CENTAVOS', 0),
+        'earnings_centavos' => (int) env('PAHATUD_TAXI_CAR_EARNINGS_CENTAVOS', 0),
+        'rider_ids' => $riderIds(env('PAHATUD_TAXI_CAR_RIDER_IDS', '')),
+    ],
     'bounds' => $bounds,
     'areas' => array_intersect_key($areas, array_flip(array_map('trim', explode(',', env('PAHATUD_TAXI_SERVICE_AREAS', ''))))),
 ];

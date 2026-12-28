@@ -31,7 +31,11 @@ php artisan route:list --path=api/v1/taxi
 php artisan test --filter=TaxiPilotTest
 ```
 
-The pilot uses a fixed PHP 95 fare and displays PHP 76 in driver earnings.
+Motorcycle quotes use road distance from Google Distance Matrix. Set
+`GOOGLE_MAPS_KEY` with access to that API. The fare is PHP 55 plus PHP 10 per
+kilometer, prorated by meter. Driver earnings are 80% of the fare, rounded to
+the nearest centavo. The motorcycle pricing variables are listed in
+`.env.example`. If routing is unavailable, the API returns HTTP 503.
 It records trip status and events. Live GPS and settlement are outside this
 pilot. The shared rider lock covers the two V1 delivery acceptance paths.
 Review legacy or manual assignment flows before enrolling a shared production

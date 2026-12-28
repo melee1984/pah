@@ -121,6 +121,41 @@ class DeliveryDistance extends Model
 		return $results;
 	}
 
+	public static function getRoadDistanceMeters(array $origin, array $destination): ?int
+	{
+		$apiKey = config('services.google.maps_key');
+		if (empty($apiKey) || !self::reserveDistanceMatrixElements(1)) {
+			return null;
+		}
+
+		try {
+			$response = Http::timeout(10)->get(
+				'https://maps.googleapis.com/maps/api/distancematrix/json',
+				[
+					'units' => 'metric',
+					'origins' => implode(',', self::parseCoordinates($origin)),
+					'destinations' => implode(',', self::parseCoordinates($destination)),
+					'key' => $apiKey,
+				]
+			);
+		} catch (\Illuminate\Http\Client\ConnectionException $exception) {
+			return null;
+		}
+
+		$distance = $response->json('rows.0.elements.0.distance.value');
+		if (
+			!$response->successful()
+			|| $response->json('status') !== 'OK'
+			|| $response->json('rows.0.elements.0.status') !== 'OK'
+			|| !is_int($distance)
+			|| $distance < 0
+		) {
+			return null;
+		}
+
+		return $distance;
+	}
+
 	private static function reserveDistanceMatrixElements(int $elementCount): bool
 	{
 		$dailyLimit = max(

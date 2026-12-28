@@ -7,6 +7,7 @@ use App\Services\RiderApiService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -24,10 +25,19 @@ class TaxiPilotTest extends TestCase
             'app.key' => 'base64:'.base64_encode(random_bytes(32)),
             'database.default' => 'sqlite',
             'database.connections.sqlite.database' => ':memory:',
+            'services.google.maps_key' => 'test-maps-key',
             'taxi.enabled' => true,
             'taxi.pilot_rider_ids' => [11, 12],
             'taxi.bounds' => ['south' => 10, 'north' => 11, 'west' => 123, 'east' => 124],
             'taxi.areas' => [],
+            'taxi.car' => ['fare_centavos' => 0, 'earnings_centavos' => 0, 'rider_ids' => []],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://maps.googleapis.com/maps/api/distancematrix/json*' => Http::response([
+                'status' => 'OK',
+                'rows' => [['elements' => [['status' => 'OK', 'distance' => ['value' => 1502]]]]],
+            ]),
         ]);
         DB::purge('sqlite');
 
@@ -67,7 +77,16 @@ class TaxiPilotTest extends TestCase
         $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
             'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
             'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
-        ])->assertCreated()->json('quote_id');
+        ])->assertCreated()
+            ->assertJsonPath('distance_meters', 1502)
+            ->assertJsonPath('fare_centavos', 7002)
+            ->json('quote_id');
+
+        $this->assertDatabaseHas('taxi_quotes', [
+            'id' => $quote,
+            'fare_centavos' => 7002,
+            'earnings_centavos' => 5602,
+        ]);
 
         $booking = ['quote_id' => $quote];
         $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', $booking)
@@ -106,7 +125,20 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('trip.pickup_pin', null);
     }
 
-    public function test_service_areas_limit_quotes_and_driver_offers(): void
+    public function test_motorcycle_quotes_require_a_road_distance(): void
+    {
+        config(['services.google.maps_key' => null]);
+
+        $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertServiceUnavailable();
+
+        $this->assertDatabaseCount('taxi_quotes', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_car_quotes_infer_the_area_and_only_offer_to_car_riders(): void
     {
         config(['taxi.areas' => [
             'davao-city' => [
@@ -117,18 +149,23 @@ class TaxiPilotTest extends TestCase
             'samal' => [
                 'name' => 'Samal',
                 'bounds' => ['south' => 7.025, 'north' => 7.160, 'west' => 125.675, 'east' => 125.775],
-                'rider_ids' => [12],
+                'rider_ids' => [11, 12],
             ],
+        ], 'taxi.car' => [
+            'fare_centavos' => 15000,
+            'earnings_centavos' => 12000,
+            'rider_ids' => [12],
         ]]);
 
         $this->asCustomer()->getJson(self::CUSTOMER.'/service-areas')
             ->assertOk()->assertJsonPath('areas.1.name', 'Samal')
+            ->assertJsonPath('car_enabled', true)
             ->assertJsonMissingPath('areas.1.rider_ids');
         $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
         $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
 
         $route = [
-            'service_area' => 'samal',
+            'vehicle_type' => 'car',
             'pickup' => ['label' => 'Pickup', 'latitude' => 7.0745, 'longitude' => 125.7084],
             'destination' => ['label' => 'Destination', 'latitude' => 7.1, 'longitude' => 125.71],
         ];
@@ -136,11 +173,14 @@ class TaxiPilotTest extends TestCase
             'destination' => ['label' => 'Davao City', 'latitude' => 7.1, 'longitude' => 125.6],
         ]))->assertUnprocessable();
         $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)
-            ->assertCreated()->json('quote_id');
+            ->assertCreated()->assertJsonPath('fare_centavos', 15000)->json('quote_id');
+        Http::assertNothingSent();
         $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
             ->assertOk()->assertJsonPath('trip.status', 'searching');
         $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
-        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.pickup', 'Pickup');
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.pickup', 'Pickup')
+            ->assertJsonPath('offer.vehicle_type', 'car');
     }
 
     private function asCustomer(string $token = 'test-customer'): static

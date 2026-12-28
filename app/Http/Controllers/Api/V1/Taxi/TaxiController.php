@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Taxi;
 
+use App\Model\DeliveryDistance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,34 +20,57 @@ class TaxiController
             $areas[] = ['id' => $id, 'name' => $area['name'], 'bounds' => $area['bounds']];
         }
 
-        return response()->json(['areas' => $areas]);
+        return response()->json([
+            'areas' => $areas,
+            'car_enabled' => $this->carEnabled(),
+        ]);
     }
 
     public function quote(Request $request): JsonResponse
     {
         $this->enabled();
-        $rules = ['service_area' => ['sometimes', 'required', 'string', 'max:40']];
+        $rules = [
+            'service_area' => ['sometimes', 'required', 'string', 'max:40'],
+            'vehicle_type' => ['sometimes', 'required', 'in:motorcycle,car'],
+        ];
         foreach (['pickup', 'destination'] as $point) {
             $rules["$point.label"] = ['required', 'string', 'max:200'];
             $rules["$point.latitude"] = ['required', 'numeric', 'between:-90,90'];
             $rules["$point.longitude"] = ['required', 'numeric', 'between:-180,180'];
         }
         $route = $request->validate($rules);
+        $car = ($route['vehicle_type'] ?? 'motorcycle') === 'car';
+        abort_if($car && ! $this->carEnabled(), 422, 'Car rides are currently unavailable.');
         $area = $this->serviceAreaForRoute($route);
         if ($area !== null) {
             $route['service_area'] = $area;
         }
+        if ($car) {
+            $fare = config('taxi.car.fare_centavos');
+            $earnings = config('taxi.car.earnings_centavos');
+        } else {
+            $distance = DeliveryDistance::getRoadDistanceMeters($route['pickup'], $route['destination']);
+            abort_if($distance === null, 503, 'Route distance is unavailable. Please try again.');
+
+            $route['distance_meters'] = $distance;
+            $fare = config('taxi.motorcycle.base_fare_centavos')
+                + (int) round($distance * config('taxi.motorcycle.fare_per_km_centavos') / 1000);
+            $earnings = (int) round($fare * config('taxi.motorcycle.driver_percent') / 100);
+        }
+
         $quote = [
             'id' => (string) Str::uuid(),
             'customer_id' => $request->user()->getAuthIdentifier(),
             'route' => json_encode($route, JSON_THROW_ON_ERROR),
-            'fare_centavos' => config('taxi.fare_centavos'),
-            'earnings_centavos' => config('taxi.earnings_centavos'),
+            'fare_centavos' => $fare,
+            'earnings_centavos' => $earnings,
             'expires_at' => now()->addMinutes(5),
         ];
         DB::table('taxi_quotes')->insert($quote);
 
-        return response()->json(['quote_id' => $quote['id'], 'fare_centavos' => $quote['fare_centavos'], 'currency' => 'PHP', 'expires_at' => $quote['expires_at']], 201);
+        $payload = ['quote_id' => $quote['id'], 'fare_centavos' => $fare, 'currency' => 'PHP', 'expires_at' => $quote['expires_at']];
+
+        return response()->json($payload + Arr::only($route, ['distance_meters']), 201);
     }
 
     public function book(Request $request): JsonResponse
@@ -65,10 +90,17 @@ class TaxiController
             abort_if(now()->greaterThanOrEqualTo($quote->expires_at), 409, 'This quote has expired.');
             abort_if(DB::table('taxi_trips')->where('active_customer_id', $customer)->exists(), 409, 'You already have an active taxi trip.');
 
-            $area = $this->serviceAreaForRoute(json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR));
+            $route = json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR);
+            $car = ($route['vehicle_type'] ?? 'motorcycle') === 'car';
+            abort_if($car && ! $this->carEnabled(), 422, 'Car rides are currently unavailable.');
+            $area = $this->serviceAreaForRoute($route);
             $riderIds = $area === null
                 ? config('taxi.pilot_rider_ids')
                 : config('taxi.areas')[$area]['rider_ids'];
+            $carRiderIds = config('taxi.car.rider_ids', []);
+            $riderIds = $car
+                ? array_intersect($riderIds, $carRiderIds)
+                : array_diff($riderIds, $carRiderIds);
             $riders = DB::table('taxi_driver_availability')->where('online', true)
                 ->whereIn('rider_id', $riderIds)
                 ->where('updated_at', '>', now()->subSeconds(30))
@@ -261,6 +293,14 @@ class TaxiController
         abort_unless(config('taxi.enabled'), 404);
     }
 
+    private function carEnabled(): bool
+    {
+        $fare = config('taxi.car.fare_centavos', 0);
+        $earnings = config('taxi.car.earnings_centavos', 0);
+
+        return $earnings > 0 && $fare >= $earnings && config('taxi.car.rider_ids', []) !== [];
+    }
+
     private function serviceAreaForRoute(array $route): ?string
     {
         $areas = config('taxi.areas', []);
@@ -376,6 +416,7 @@ class TaxiController
 
         return [
             'id' => $offer ?? $trip->id, 'trip_id' => $trip->id,
+            'vehicle_type' => $route['vehicle_type'] ?? 'motorcycle',
             'pickup' => $route['pickup']['label'],
             'destination' => $masked ? null : $route['destination']['label'],
             'fare_centavos' => $quote->fare_centavos, 'earnings_centavos' => $quote->earnings_centavos,
