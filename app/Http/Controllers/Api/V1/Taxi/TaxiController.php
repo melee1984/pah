@@ -10,22 +10,30 @@ use Illuminate\Support\Str;
 
 class TaxiController
 {
+    public function serviceAreas(): JsonResponse
+    {
+        $this->enabled();
+        $areas = [];
+        foreach (config('taxi.areas', []) as $id => $area) {
+            $areas[] = ['id' => $id, 'name' => $area['name'], 'bounds' => $area['bounds']];
+        }
+
+        return response()->json(['areas' => $areas]);
+    }
+
     public function quote(Request $request): JsonResponse
     {
         $this->enabled();
-        $rules = [];
+        $rules = ['service_area' => ['sometimes', 'required', 'string', 'max:40']];
         foreach (['pickup', 'destination'] as $point) {
             $rules["$point.label"] = ['required', 'string', 'max:200'];
             $rules["$point.latitude"] = ['required', 'numeric', 'between:-90,90'];
             $rules["$point.longitude"] = ['required', 'numeric', 'between:-180,180'];
         }
         $route = $request->validate($rules);
-        $bounds = config('taxi.bounds');
-        abort_unless(count(array_filter($bounds, 'is_numeric')) === 4
-            && $bounds['south'] < $bounds['north'] && $bounds['west'] < $bounds['east'], 503, 'Taxi service zone is unavailable.');
-        foreach ($route as $point) {
-            abort_if($point['latitude'] < $bounds['south'] || $point['latitude'] > $bounds['north']
-                || $point['longitude'] < $bounds['west'] || $point['longitude'] > $bounds['east'], 422, 'Both stops must be in the taxi service zone.');
+        $area = $this->serviceAreaForRoute($route);
+        if ($area !== null) {
+            $route['service_area'] = $area;
         }
         $quote = [
             'id' => (string) Str::uuid(),
@@ -57,8 +65,12 @@ class TaxiController
             abort_if(now()->greaterThanOrEqualTo($quote->expires_at), 409, 'This quote has expired.');
             abort_if(DB::table('taxi_trips')->where('active_customer_id', $customer)->exists(), 409, 'You already have an active taxi trip.');
 
+            $area = $this->serviceAreaForRoute(json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR));
+            $riderIds = $area === null
+                ? config('taxi.pilot_rider_ids')
+                : config('taxi.areas')[$area]['rider_ids'];
             $riders = DB::table('taxi_driver_availability')->where('online', true)
-                ->whereIn('rider_id', config('taxi.pilot_rider_ids'))
+                ->whereIn('rider_id', $riderIds)
                 ->where('updated_at', '>', now()->subSeconds(30))
                 ->whereNotIn('rider_id', DB::table('taxi_trips')->whereNotNull('active_rider_id')->select('active_rider_id'))
                 ->whereNotIn('rider_id', DB::table('rider_api_deliveries')->whereNotNull('rider_id')
@@ -249,11 +261,52 @@ class TaxiController
         abort_unless(config('taxi.enabled'), 404);
     }
 
+    private function serviceAreaForRoute(array $route): ?string
+    {
+        $areas = config('taxi.areas', []);
+        $selected = $route['service_area'] ?? null;
+        abort_if($selected !== null && ! isset($areas[$selected]), 422, 'Choose an available taxi service area.');
+
+        if ($areas === []) {
+            $bounds = config('taxi.bounds');
+            abort_unless(count(array_filter($bounds, 'is_numeric')) === 4
+                && $bounds['south'] < $bounds['north'] && $bounds['west'] < $bounds['east'], 503, 'Taxi service zone is unavailable.');
+            abort_unless($this->stopsWithin($route, $bounds), 422, 'Both stops must be in the taxi service zone.');
+
+            return null;
+        }
+
+        foreach ($selected === null ? $areas : [$selected => $areas[$selected]] as $id => $area) {
+            if ($this->stopsWithin($route, $area['bounds'])) {
+                return $id;
+            }
+        }
+
+        abort(422, 'Pickup and destination must both be in the same taxi service area.');
+    }
+
+    private function stopsWithin(array $route, array $bounds): bool
+    {
+        foreach (['pickup', 'destination'] as $stop) {
+            $point = $route[$stop];
+            if ($point['latitude'] < $bounds['south'] || $point['latitude'] > $bounds['north']
+                || $point['longitude'] < $bounds['west'] || $point['longitude'] > $bounds['east']) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function driver(Request $request): int
     {
         $this->enabled();
         $rider = (int) $request->attributes->get('rider')->id;
-        abort_unless(in_array($rider, config('taxi.pilot_rider_ids'), true), 403, 'Your account is not enrolled in the taxi pilot.');
+        $areas = config('taxi.areas', []);
+        $riderIds = $areas === []
+            ? config('taxi.pilot_rider_ids')
+            : array_merge(...array_column($areas, 'rider_ids'));
+        abort_unless(in_array($rider, $riderIds, true), 403, 'Your account is not enrolled in the taxi pilot.');
 
         return $rider;
     }

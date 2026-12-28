@@ -27,6 +27,7 @@ class TaxiPilotTest extends TestCase
             'taxi.enabled' => true,
             'taxi.pilot_rider_ids' => [11, 12],
             'taxi.bounds' => ['south' => 10, 'north' => 11, 'west' => 123, 'east' => 124],
+            'taxi.areas' => [],
         ]);
         DB::purge('sqlite');
 
@@ -103,6 +104,43 @@ class TaxiPilotTest extends TestCase
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")
             ->assertOk()->assertJsonPath('trip.status', 'completed')
             ->assertJsonPath('trip.pickup_pin', null);
+    }
+
+    public function test_service_areas_limit_quotes_and_driver_offers(): void
+    {
+        config(['taxi.areas' => [
+            'davao-city' => [
+                'name' => 'Davao City',
+                'bounds' => ['south' => 7.000, 'north' => 7.210, 'west' => 125.430, 'east' => 125.670],
+                'rider_ids' => [11],
+            ],
+            'samal' => [
+                'name' => 'Samal',
+                'bounds' => ['south' => 7.025, 'north' => 7.160, 'west' => 125.675, 'east' => 125.775],
+                'rider_ids' => [12],
+            ],
+        ]]);
+
+        $this->asCustomer()->getJson(self::CUSTOMER.'/service-areas')
+            ->assertOk()->assertJsonPath('areas.1.name', 'Samal')
+            ->assertJsonMissingPath('areas.1.rider_ids');
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+
+        $route = [
+            'service_area' => 'samal',
+            'pickup' => ['label' => 'Pickup', 'latitude' => 7.0745, 'longitude' => 125.7084],
+            'destination' => ['label' => 'Destination', 'latitude' => 7.1, 'longitude' => 125.71],
+        ];
+        $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', array_replace($route, [
+            'destination' => ['label' => 'Davao City', 'latitude' => 7.1, 'longitude' => 125.6],
+        ]))->assertUnprocessable();
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)
+            ->assertCreated()->json('quote_id');
+        $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->assertJsonPath('trip.status', 'searching');
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.pickup', 'Pickup');
     }
 
     private function asCustomer(string $token = 'test-customer'): static

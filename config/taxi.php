@@ -1,15 +1,41 @@
 <?php
 
+$riderIds = static fn ($value) => array_values(array_filter(array_map('intval', explode(',', $value))));
+$pilotRiders = $riderIds(env('PAHATUD_TAXI_RIDER_IDS', ''));
+$bounds = [
+    'south' => env('PAHATUD_TAXI_SOUTH'),
+    'north' => env('PAHATUD_TAXI_NORTH'),
+    'west' => env('PAHATUD_TAXI_WEST'),
+    'east' => env('PAHATUD_TAXI_EAST'),
+];
+$areas = [
+    'digos' => [
+        'name' => 'Digos',
+        'bounds' => ['south' => 6.725, 'north' => 6.780, 'west' => 125.325, 'east' => 125.380],
+        'rider_ids' => $riderIds(env('PAHATUD_TAXI_DIGOS_RIDER_IDS', '')),
+    ],
+    'davao-city' => [
+        'name' => 'Davao City',
+        'bounds' => ['south' => 7.000, 'north' => 7.210, 'west' => 125.430, 'east' => 125.670],
+        'rider_ids' => $riderIds(env('PAHATUD_TAXI_DAVAO_CITY_RIDER_IDS', env('PAHATUD_TAXI_RIDER_IDS', ''))),
+    ],
+    'samal' => [
+        'name' => 'Samal',
+        'bounds' => ['south' => 7.025, 'north' => 7.160, 'west' => 125.675, 'east' => 125.775],
+        'rider_ids' => $riderIds(env('PAHATUD_TAXI_SAMAL_RIDER_IDS', '')),
+    ],
+    'mati' => [
+        'name' => 'Mati',
+        'bounds' => ['south' => 6.925, 'north' => 6.985, 'west' => 126.190, 'east' => 126.250],
+        'rider_ids' => $riderIds(env('PAHATUD_TAXI_MATI_RIDER_IDS', '')),
+    ],
+];
+
 return [
     'enabled' => (bool) env('PAHATUD_TAXI_ENABLED', false),
-    'pilot_rider_ids' => array_filter(array_map('intval', explode(',', env('PAHATUD_TAXI_RIDER_IDS', '')))),
+    'pilot_rider_ids' => $pilotRiders,
     'fare_centavos' => 9500,
     'earnings_centavos' => 7600,
-    // Configure the pilot service boundary before enabling bookings.
-    'bounds' => [
-        'south' => env('PAHATUD_TAXI_SOUTH'),
-        'north' => env('PAHATUD_TAXI_NORTH'),
-        'west' => env('PAHATUD_TAXI_WEST'),
-        'east' => env('PAHATUD_TAXI_EAST'),
-    ],
+    'bounds' => $bounds,
+    'areas' => array_intersect_key($areas, array_flip(array_map('trim', explode(',', env('PAHATUD_TAXI_SERVICE_AREAS', ''))))),
 ];
