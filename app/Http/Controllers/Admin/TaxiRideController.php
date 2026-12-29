@@ -44,13 +44,18 @@ class TaxiRideController
         $rides = DB::table('taxi_trips as trips')
             ->join('taxi_quotes as quotes', 'quotes.id', '=', 'trips.quote_id')
             ->leftJoin('rider', 'rider.id', '=', 'trips.rider_id')
+            ->leftJoin('users as customers', 'customers.id', '=', 'trips.customer_id')
             ->when($filter === 'waiting', fn ($query) => $query->where('trips.status', 'searching')->where('trips.search_deadline', '>', $now))
             ->when($filter === 'active', fn ($query) => $query->whereIn('trips.status', $active))
             ->when($filter === 'history', fn ($query) => $query->where(fn ($history) => $history
                 ->whereIn('trips.status', ['completed', 'cancelled', 'no_driver'])
                 ->orWhere(fn ($expired) => $expired->where('trips.status', 'searching')->where('trips.search_deadline', '<=', $now))))
             ->orderByDesc('trips.created_at')->orderByDesc('trips.id')
-            ->paginate(25, ['trips.id', 'trips.status', 'trips.created_at', 'trips.search_deadline', 'quotes.route', 'quotes.fare_centavos', 'rider.name as rider_name'])
+            ->paginate(25, [
+                'trips.id', 'trips.status', 'trips.created_at', 'trips.search_deadline',
+                'trips.customer_id', 'customers.firstname', 'customers.lastname',
+                'quotes.route', 'quotes.fare_centavos', 'rider.name as rider_name',
+            ])
             ->withQueryString();
 
         $offers = DB::table('taxi_offers as offers')

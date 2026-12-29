@@ -50,12 +50,17 @@
                 @else
                     <div class="table-responsive">
                         <table class="table admin-table">
-                            <thead><tr><th scope="col">Request</th><th scope="col">Route</th><th scope="col">Fare</th><th scope="col">Status</th><th scope="col">Rider offers</th></tr></thead>
+                            <thead><tr><th scope="col">Request</th><th scope="col">Customer</th><th scope="col">Route</th><th scope="col">Fare</th><th scope="col">Status</th><th scope="col">Rider offers</th></tr></thead>
                             <tbody>
                                 @foreach ($rides as $ride)
                                     @php
                                         $route = json_decode($ride->route, true) ?? [];
+                                        $customerName = trim(($ride->firstname ?? '').' '.($ride->lastname ?? ''));
+                                        $bookedAt = \Illuminate\Support\Carbon::parse($ride->created_at);
                                         $deadline = \Illuminate\Support\Carbon::parse($ride->search_deadline);
+                                        $waitedSeconds = max(0, $now->getTimestamp() - $bookedAt->getTimestamp());
+                                        $remainingSeconds = max(0, $deadline->getTimestamp() - $now->getTimestamp());
+                                        $rideMinutes = isset($route['duration_seconds']) ? max(1, (int) ceil($route['duration_seconds'] / 60)) : null;
                                         $expired = $ride->status === 'searching' && $deadline->lte($now);
                                         $status = $expired ? 'Expired' : match ($ride->status) {
                                             'searching' => 'Waiting for a rider',
@@ -67,11 +72,17 @@
                                         };
                                     @endphp
                                     <tr>
-                                        <td><strong>{{ ($route['vehicle_type'] ?? 'motorcycle') === 'car' ? 'Car' : 'Motorcycle' }}</strong><br><small>{{ \Illuminate\Support\Carbon::parse($ride->created_at)->format('M j, Y · g:i A') }}</small><br><small class="text-break">{{ $ride->id }}</small></td>
+                                        <td><strong>{{ ($route['vehicle_type'] ?? 'motorcycle') === 'car' ? 'Car' : 'Motorcycle' }}</strong><br><small>{{ $bookedAt->format('M j, Y · g:i A') }}</small><br><small class="text-break">{{ $ride->id }}</small></td>
+                                        <td><strong>{{ $customerName ?: 'Customer name unavailable' }}</strong><br><small>User ID {{ $ride->customer_id }}</small></td>
                                         <td><strong>Pickup</strong> {{ $route['pickup']['label'] ?? 'Unavailable' }}<br><strong>Destination</strong> {{ $route['destination']['label'] ?? 'Unavailable' }}<br><small>{{ $areas[$route['service_area'] ?? '']['name'] ?? 'Default service area' }}</small></td>
-                                        <td>₱{{ number_format($ride->fare_centavos / 100, 2) }}</td>
+                                        <td>₱{{ number_format($ride->fare_centavos / 100, 2) }}
+                                            @if ($rideMinutes !== null)<br><small>Est. ride {{ $rideMinutes }} min</small>@endif
+                                        </td>
                                         <td>{{ $status }}
-                                            @if ($filter === 'waiting')<br><small>Open until {{ $deadline->format('g:i:s A') }}</small>@endif
+                                            @if ($filter === 'waiting')
+                                                <br><small>Waiting {{ intdiv($waitedSeconds, 60) }}m {{ $waitedSeconds % 60 }}s</small>
+                                                <br><small>{{ intdiv($remainingSeconds, 60) }}m {{ $remainingSeconds % 60 }}s left</small>
+                                            @endif
                                             @if ($ride->rider_name)<br><small>{{ $ride->rider_name }}</small>@endif
                                         </td>
                                         <td>

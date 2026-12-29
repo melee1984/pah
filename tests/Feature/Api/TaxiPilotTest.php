@@ -57,6 +57,8 @@ class TaxiPilotTest extends TestCase
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('api_token')->nullable();
+            $table->string('firstname')->nullable();
+            $table->string('lastname')->nullable();
         });
         Schema::create('rider', function (Blueprint $table) {
             $table->id();
@@ -198,6 +200,7 @@ class TaxiPilotTest extends TestCase
         $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)->assertCreated()->json('quote_id');
         $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
             ->assertOk()->json('trip.id');
+        DB::table('users')->where('id', 1)->update(['firstname' => 'Test', 'lastname' => 'Customer']);
         DB::table('rider')->where('id', 11)->update(['name' => 'Test rider']);
         $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])
             ->assertOk()->assertJsonPath('offer.trip_id', $trip);
@@ -211,6 +214,11 @@ class TaxiPilotTest extends TestCase
             ->assertOk()
             ->assertSee('Test pickup')
             ->assertSee('Test destination')
+            ->assertSee('Test Customer')
+            ->assertSee('User ID 1')
+            ->assertSee('Est. ride 8 min')
+            ->assertSee('Waiting 0m')
+            ->assertSee('s left')
             ->assertSee('Test rider')
             ->assertSee('Pending');
         $this->travel(2)->minutes();
