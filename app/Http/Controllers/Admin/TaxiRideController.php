@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Model\Rider\Rider;
+use App\Model\Rider\RiderApiLocation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -24,6 +25,11 @@ class TaxiRideController
         $areas = config('taxi.areas', []);
         $riders = Rider::query()
             ->join('taxi_driver_availability as availability', 'rider.id', '=', 'availability.rider_id')
+            ->join('rider_api_locations as location', fn ($join) => $join
+                ->where('location.id', '=', RiderApiLocation::latestIdFor('rider.id')))
+            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now))
+            ->where('rider.active', true)
+            ->whereNull('rider.archived_at')
             ->where('availability.online', true)
             ->where('availability.updated_at', '>', $now->copy()->subSeconds(30))
             ->whereNotIn('rider.id', DB::table('taxi_trips')->whereNotNull('active_rider_id')->select('active_rider_id'))
@@ -59,8 +65,8 @@ class TaxiRideController
         $offers = DB::table('taxi_offers as offers')
             ->leftJoin('rider', 'rider.id', '=', 'offers.rider_id')
             ->whereIn('offers.trip_id', $rides->getCollection()->pluck('id'))
-            ->orderBy('offers.rider_id')
-            ->get(['offers.trip_id', 'offers.status', 'offers.rider_id', 'rider.name'])
+            ->orderBy('offers.expires_at')->orderBy('offers.rider_id')
+            ->get(['offers.trip_id', 'offers.status', 'offers.expires_at', 'offers.rider_id', 'rider.name'])
             ->groupBy('trip_id');
 
         return response()->view('dashboard.pages.rides.index', compact('filters', 'filter', 'riders', 'rides', 'offers', 'areas', 'now'))

@@ -2,11 +2,17 @@
 
 namespace App\Http\Controllers\Api\V1\Taxi;
 
+use App\Jobs\SendTaxiCancellationPush;
+use App\Jobs\SendTaxiOfferPush;
 use App\Model\DeliveryDistance;
 use App\Model\Rider\Rider;
+use App\Model\Rider\RiderApiLocation;
+use App\Support\DeliveryZone;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -261,55 +267,143 @@ class TaxiController
             'online' => $available,
             'offer' => $offer,
             'trip' => $trip ? $this->payload($trip) : null,
+            'ride_summary' => $this->rideSummary($rider),
         ]);
+    }
+
+    private function rideSummary(int $rider): array
+    {
+        $trips = DB::table('taxi_trips as trip')
+            ->join('taxi_quotes as quote', 'quote.id', '=', 'trip.quote_id')
+            ->where('trip.rider_id', $rider);
+        $today = now()->startOfDay();
+        $todayEarnings = (clone $trips)->where('trip.status', 'completed')
+            ->where('trip.updated_at', '>=', $today)
+            ->where('trip.updated_at', '<', $today->copy()->addDay())
+            ->sum('quote.earnings_centavos');
+
+        $activity = $trips->whereIn('trip.status', ['completed', 'cancelled'])
+            ->orderByDesc('trip.updated_at')->orderByDesc('trip.id')->limit(10)
+            ->get(['trip.id', 'trip.status', 'trip.updated_at', 'quote.route', 'quote.earnings_centavos'])
+            ->map(function ($trip) {
+                $route = json_decode($trip->route, true, flags: JSON_THROW_ON_ERROR);
+
+                return [
+                    'trip_id' => $trip->id,
+                    'status' => $trip->status,
+                    'pickup' => $route['pickup']['label'],
+                    'destination' => $route['destination']['label'],
+                    'occurred_at' => Carbon::parse($trip->updated_at)->toIso8601String(),
+                    'earnings_centavos' => $trip->status === 'completed' ? (int) $trip->earnings_centavos : 0,
+                ];
+            });
+
+        return ['today_earnings_centavos' => (int) $todayEarnings, 'activity' => $activity];
     }
 
     private function nextOffer(int $rider): ?array
     {
-        return DB::transaction(function () use ($rider) {
-            $driver = $this->enrolledRider($rider, lock: true);
-            if (! DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists()
-                || DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
-                || DB::table('rider_api_deliveries')->where('rider_id', $rider)
-                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->exists()) {
-                return null;
-            }
+        $candidates = DB::table('taxi_trips')
+            ->join('taxi_quotes', 'taxi_quotes.id', '=', 'taxi_trips.quote_id')
+            ->leftJoin('taxi_offers as own_offer', function ($join) use ($rider) {
+                $join->on('own_offer.trip_id', '=', 'taxi_trips.id')->where('own_offer.rider_id', $rider);
+            })
+            ->where('taxi_trips.status', 'searching')->where('taxi_trips.search_deadline', '>', now())
+            ->where(fn ($query) => $query->whereNull('own_offer.id')->orWhere('own_offer.status', 'pending'))
+            ->orderByRaw('CASE WHEN own_offer.expires_at > ? THEN 0 ELSE 1 END', [now()])
+            ->orderBy('taxi_trips.created_at')->orderBy('taxi_trips.id')
+            ->get(['taxi_trips.id', 'taxi_quotes.route']);
 
-            $candidates = DB::table('taxi_trips')
-                ->join('taxi_quotes', 'taxi_quotes.id', '=', 'taxi_trips.quote_id')
-                ->leftJoin('taxi_offers', function ($join) use ($rider) {
-                    $join->on('taxi_offers.trip_id', '=', 'taxi_trips.id')->where('taxi_offers.rider_id', $rider);
-                })
-                ->where('taxi_trips.status', 'searching')->where('taxi_trips.search_deadline', '>', now())
-                ->where(fn ($query) => $query->whereNull('taxi_offers.id')->orWhere('taxi_offers.status', 'pending'))
-                ->orderBy('taxi_trips.created_at')->orderBy('taxi_trips.id')
-                ->get(['taxi_trips.id', 'taxi_quotes.route', 'taxi_offers.id as offer_id']);
-
-            foreach ($candidates as $candidate) {
-                $route = json_decode($candidate->route, true, flags: JSON_THROW_ON_ERROR);
+        foreach ($candidates as $candidate) {
+            $route = json_decode($candidate->route, true, flags: JSON_THROW_ON_ERROR);
+            $offer = DB::transaction(function () use ($rider, $candidate, $route) {
+                $driver = $this->enrolledRider($rider, lock: true);
                 if (! $this->riderCanServe($driver, $route)) {
-                    continue;
+                    return null;
                 }
 
+                // Serialize offer creation and acceptance for this trip across driver polls.
                 $trip = $this->trip($candidate->id, true);
-                if ($trip->status !== 'searching' || now()->greaterThanOrEqualTo($trip->search_deadline)) {
-                    continue;
+                $now = now();
+                if ($trip->status !== 'searching' || $now->greaterThanOrEqualTo($trip->search_deadline)) {
+                    return null;
                 }
 
-                $offer = $candidate->offer_id;
-                if ($offer === null) {
-                    $offer = (string) Str::uuid();
-                    DB::table('taxi_offers')->insert([
-                        'id' => $offer, 'trip_id' => $trip->id,
-                        'rider_id' => $rider, 'status' => 'pending',
-                    ]);
+                $offers = DB::table('taxi_offers')->where('trip_id', $trip->id);
+                (clone $offers)->where('status', 'pending')
+                    ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '<=', $now))
+                    ->update(['status' => 'expired']);
+
+                $existing = (clone $offers)->where('status', 'pending')->lockForUpdate()->first();
+                $availableRiders = $this->availableRidersForOffer($trip->id, $now);
+                if ($existing) {
+                    $holder = $availableRiders->get($existing->rider_id);
+                    if ($holder && $this->riderCanServe($holder, $route)) {
+                        return (int) $existing->rider_id === $rider
+                            ? $this->booking($trip, $existing->id, true, $existing->expires_at)
+                            : null;
+                    }
+
+                    (clone $offers)->where('id', $existing->id)->update(['status' => 'closed']);
                 }
 
-                return $this->booking($trip, $offer, true);
+                if (! $availableRiders->has($rider)) {
+                    return null;
+                }
+
+                $offeredRiders = $offers->pluck('rider_id')->all();
+                $distance = app(DeliveryZone::class);
+                $pickup = $route['pickup'];
+                $closest = $availableRiders->except($offeredRiders)
+                    ->filter(fn (Rider $candidate) => $this->riderCanServe($candidate, $route))
+                    ->sortBy(fn (Rider $candidate) => $distance->distanceKilometers(
+                        $pickup['latitude'], $pickup['longitude'],
+                        $candidate->dispatch_latitude, $candidate->dispatch_longitude,
+                    ))
+                    ->first();
+
+                if ((int) $closest?->id !== $rider) {
+                    return null;
+                }
+
+                $id = (string) Str::uuid();
+                $expiresAt = $now->copy()->addSeconds(20)->min(Carbon::parse($trip->search_deadline))->toDateTimeString();
+                DB::table('taxi_offers')->insert([
+                    'id' => $id, 'trip_id' => $trip->id, 'rider_id' => $rider,
+                    'status' => 'pending', 'expires_at' => $expiresAt,
+                ]);
+                SendTaxiOfferPush::dispatch($id)->afterCommit();
+
+                return $this->booking($trip, $id, true, $expiresAt);
+            }, 3);
+
+            if ($offer !== null) {
+                return $offer;
             }
+        }
 
-            return null;
-        }, 3);
+        return null;
+    }
+
+    private function availableRidersForOffer(string $trip, Carbon $now): Collection
+    {
+        return Rider::query()
+            ->join('taxi_driver_availability as availability', 'availability.rider_id', '=', 'rider.id')
+            ->join('rider_api_locations as location', fn ($join) => $join
+                ->where('location.id', '=', RiderApiLocation::latestIdFor('rider.id')))
+            ->where('rider.active', true)
+            ->whereNull('rider.archived_at')
+            ->where('availability.online', true)
+            ->where('availability.updated_at', '>', $now->copy()->subSeconds(30))
+            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now))
+            ->whereNotExists(DB::table('taxi_trips')->selectRaw('1')->whereColumn('active_rider_id', 'rider.id'))
+            ->whereNotExists(DB::table('rider_api_deliveries')->selectRaw('1')->whereColumn('rider_id', 'rider.id')
+                ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed']))
+            ->whereNotExists(DB::table('taxi_offers')->selectRaw('1')->whereColumn('rider_id', 'rider.id')
+                ->where('trip_id', '!=', $trip)->where('status', 'pending')->where('expires_at', '>', $now))
+            ->orderBy('rider.id')
+            ->get(['rider.*', 'location.latitude as dispatch_latitude', 'location.longitude as dispatch_longitude'])
+            ->keyBy('id');
     }
 
     private function riderCanServe(Rider $rider, array $route): bool
@@ -368,6 +462,7 @@ class TaxiController
                 return $trip;
             }
             abort_unless($record->status === 'pending' && $trip->status === 'searching'
+                && $record->expires_at !== null && now()->lessThan($record->expires_at)
                 && now()->lessThan($trip->search_deadline), 409, 'This offer is no longer available.');
             $route = DB::table('taxi_quotes')->where('id', $trip->quote_id)->value('route');
             abort_unless($this->riderCanServe($driver, json_decode($route, true, flags: JSON_THROW_ON_ERROR)),
@@ -397,7 +492,8 @@ class TaxiController
             $this->enrolledRider($rider, lock: true);
             $record = $this->ownedOffer($rider, $offer);
             $this->trip($record->trip_id, true);
-            DB::table('taxi_offers')->where('id', $offer)->where('status', 'pending')->update(['status' => 'declined']);
+            $status = $record->expires_at !== null && now()->lessThan($record->expires_at) ? 'declined' : 'expired';
+            DB::table('taxi_offers')->where('id', $offer)->where('status', 'pending')->update(['status' => $status]);
         }, 3);
 
         return $this->driverState($request);
@@ -537,7 +633,7 @@ class TaxiController
                 $trip = $this->trip($id, true);
                 if ($trip->status === 'searching') {
                     $this->transition($trip, 'no_driver');
-                    DB::table('taxi_offers')->where('trip_id', $id)->where('status', 'pending')->update(['status' => 'closed']);
+                    DB::table('taxi_offers')->where('trip_id', $id)->where('status', 'pending')->update(['status' => 'expired']);
                 }
             }, 3);
         }
@@ -550,6 +646,9 @@ class TaxiController
         }
         DB::table('taxi_trips')->where('id', $trip->id)->update($extra + ['status' => $status, 'updated_at' => now()]);
         $this->event($trip->id, $status);
+        if ($status === 'cancelled') {
+            SendTaxiCancellationPush::dispatch($trip->id)->afterCommit();
+        }
     }
 
     private function event(string $trip, string $status): void
@@ -557,7 +656,7 @@ class TaxiController
         DB::table('taxi_trip_events')->insert(['trip_id' => $trip, 'status' => $status, 'created_at' => now()]);
     }
 
-    private function booking(object $trip, ?string $offer = null, bool $masked = false): array
+    private function booking(object $trip, ?string $offer = null, bool $masked = false, ?string $offerExpiresAt = null): array
     {
         $quote = DB::table('taxi_quotes')->where('id', $trip->quote_id)->first();
         $route = json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR);
@@ -568,8 +667,11 @@ class TaxiController
             'pickup' => $route['pickup']['label'],
             'destination' => $masked ? null : $route['destination']['label'],
             'fare_centavos' => $quote->fare_centavos, 'earnings_centavos' => $quote->earnings_centavos,
-            'expires_at' => now()->parse($trip->search_deadline)->toIso8601String(),
-        ] + ($masked ? [] : Arr::only($route, ['distance_meters', 'duration_seconds']));
+            'expires_at' => Carbon::parse($offerExpiresAt ?? $trip->search_deadline)->toIso8601String(),
+        ] + ($masked ? [] : [
+            'pickup_coordinates' => Arr::only($route['pickup'], ['latitude', 'longitude']),
+            'destination_coordinates' => Arr::only($route['destination'], ['latitude', 'longitude']),
+        ] + Arr::only($route, ['distance_meters', 'duration_seconds']));
     }
 
     private function payload(object $trip): array

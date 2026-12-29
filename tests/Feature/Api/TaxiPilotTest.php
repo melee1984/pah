@@ -2,12 +2,18 @@
 
 namespace Tests\Feature\Api;
 
+use App\Jobs\SendTaxiCancellationPush;
+use App\Jobs\SendTaxiOfferPush;
 use App\Model\Rider\Rider;
+use App\Services\FirebasePush;
+use App\Services\FirebaseRiderPush;
 use App\Services\RiderApiService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -34,6 +40,7 @@ class TaxiPilotTest extends TestCase
             'taxi.areas' => [],
             'taxi.car' => ['fare_centavos' => 0, 'earnings_centavos' => 0, 'rider_ids' => []],
         ]);
+        Queue::fake([SendTaxiOfferPush::class, SendTaxiCancellationPush::class]);
         Http::preventStrayRequests();
         Http::fake([
             'https://routes.googleapis.com/directions/v2:computeRoutes' => Http::response([
@@ -59,6 +66,7 @@ class TaxiPilotTest extends TestCase
             $table->string('api_token')->nullable();
             $table->string('firstname')->nullable();
             $table->string('lastname')->nullable();
+            $table->string('device_token_food')->nullable();
         });
         Schema::create('rider', function (Blueprint $table) {
             $table->id();
@@ -72,6 +80,19 @@ class TaxiPilotTest extends TestCase
             $table->unsignedBigInteger('rider_id');
             $table->string('current_state');
         });
+        Schema::create('rider_api_devices', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('rider_id');
+            $table->text('push_token');
+            $table->timestamp('revoked_at')->nullable();
+        });
+        Schema::create('rider_api_locations', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('rider_id');
+            $table->decimal('latitude', 10, 7);
+            $table->decimal('longitude', 10, 7);
+            $table->timestamp('recorded_at');
+        });
         (require database_path('migrations/2026_12_27_000000_create_taxi_tables.php'))->up();
         (require database_path('migrations/2026_12_29_000000_add_taxi_service_areas_to_rider_table.php'))->up();
 
@@ -81,7 +102,12 @@ class TaxiPilotTest extends TestCase
             ['id' => 11, 'api_token' => null],
             ['id' => 12, 'api_token' => null],
         ]);
+        (require database_path('migrations/2026_12_29_000001_add_expiry_to_taxi_offers.php'))->up();
         DB::table('rider')->insert([['id' => 11], ['id' => 12]]);
+        DB::table('rider_api_locations')->insert([
+            ['rider_id' => 11, 'latitude' => 10.32, 'longitude' => 123.91, 'recorded_at' => now()],
+            ['rider_id' => 12, 'latitude' => 10.35, 'longitude' => 123.94, 'recorded_at' => now()],
+        ]);
         $this->mock(RiderApiService::class, function ($mock) {
             $mock->shouldReceive('riderForUser')->andReturnUsing(
                 fn (User $user) => (new Rider)->forceFill(['id' => $user->getKey()]),
@@ -127,16 +153,24 @@ class TaxiPilotTest extends TestCase
         $this->asCustomer('test-other-customer')->getJson(self::CUSTOMER."/trips/$trip")->assertNotFound();
 
         $offer = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
-            ->assertJsonPath('offer.destination', null)->json('offer.id');
-        $competing = $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->json('offer.id');
+            ->assertJsonPath('offer.destination', null)
+            ->assertJsonMissingPath('offer.pickup_coordinates')
+            ->assertJsonMissingPath('offer.destination_coordinates')
+            ->json('offer.id');
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
 
         DB::table('rider_api_deliveries')->insert(['rider_id' => 11, 'current_state' => 'picked_up']);
         $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/accept")->assertConflict();
         DB::table('rider_api_deliveries')->update(['current_state' => 'delivered']);
 
         $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/accept")->assertOk()
-            ->assertJsonPath('trip.status', 'assigned')->assertJsonMissingPath('trip.pickup_pin');
-        $this->asRider(12)->postJson(self::DRIVER."/offers/$competing/accept")->assertConflict();
+            ->assertJsonPath('trip.status', 'assigned')
+            ->assertJsonPath('trip.booking.pickup_coordinates', ['latitude' => 10.32, 'longitude' => 123.91])
+            ->assertJsonPath('trip.booking.destination_coordinates', ['latitude' => 10.33, 'longitude' => 123.90])
+            ->assertJsonMissingPath('trip.pickup_pin');
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('trip.booking.pickup_coordinates.latitude', 10.32);
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
 
         $pin = $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')
             ->assertOk()->assertJsonPath('trip.id', $trip)->json('trip.pickup_pin');
@@ -150,12 +184,76 @@ class TaxiPilotTest extends TestCase
         $this->asRider(11)->postJson("$actions/complete")->assertOk();
         $this->asRider(11)->postJson("$actions/complete")->assertOk();
         $this->assertSame(1, DB::table('taxi_trip_events')->where('status', 'completed')->count());
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('ride_summary.today_earnings_centavos', 5602)
+            ->assertJsonPath('ride_summary.activity.0.trip_id', $trip)
+            ->assertJsonPath('ride_summary.activity.0.status', 'completed');
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('ride_summary.today_earnings_centavos', 0)
+            ->assertJsonCount(0, 'ride_summary.activity');
+        $this->travel(1)->day();
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('ride_summary.today_earnings_centavos', 0)
+            ->assertJsonPath('ride_summary.activity.0.trip_id', $trip);
+        $this->travelBack();
 
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")
             ->assertOk()->assertJsonPath('trip.status', 'completed')
             ->assertJsonPath('trip.booking.distance_meters', 1502)
             ->assertJsonPath('trip.booking.duration_seconds', 425)
             ->assertJsonPath('trip.pickup_pin', null);
+    }
+
+    public function test_taxi_offer_and_cancellation_pushes_target_the_correct_devices_once(): void
+    {
+        $this->freezeSecond();
+        DB::table('users')->where('id', 1)->update(['device_token_food' => 'customer-token']);
+        DB::table('users')->where('id', 2)->update(['device_token_food' => 'other-customer-token']);
+        DB::table('rider_api_devices')->insert([
+            ['rider_id' => 11, 'push_token' => Crypt::encryptString('assigned-rider-token'), 'revoked_at' => null],
+            ['rider_id' => 11, 'push_token' => Crypt::encryptString('revoked-token'), 'revoked_at' => now()],
+            ['rider_id' => 12, 'push_token' => Crypt::encryptString('other-rider-token'), 'revoked_at' => null],
+        ]);
+
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+
+        $offer = $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->json('offer.id');
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.id', $offer);
+        $this->assertCount(1, Queue::pushed(SendTaxiOfferPush::class, fn ($job) => $job->offerId === $offer && $job->afterCommit));
+
+        $riderPush = $this->mock(FirebaseRiderPush::class);
+        $riderPush->shouldReceive('send')->once()->with(
+            'assigned-rider-token',
+            'New taxi ride offer',
+            \Mockery::type('string'),
+            ['type' => 'taxi_offer', 'offer_id' => $offer, 'trip_id' => $trip, 'expires_at' => now()->addSeconds(20)->toIso8601String()],
+            \Mockery::on(fn ($expiry) => $expiry->equalTo(now()->addSeconds(20))),
+        );
+        (new SendTaxiOfferPush($offer))->handle($riderPush);
+
+        $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/accept")->assertOk();
+        $this->asRider(11)->postJson(self::DRIVER."/trips/$trip/actions/cancel")->assertOk();
+        $this->asRider(11)->postJson(self::DRIVER."/trips/$trip/actions/cancel")->assertOk();
+        $this->asCustomer()->postJson(self::CUSTOMER."/trips/$trip/cancel")->assertOk();
+        $this->assertCount(1, Queue::pushed(SendTaxiCancellationPush::class, fn ($job) => $job->tripId === $trip && $job->afterCommit));
+
+        $customerPush = $this->mock(FirebasePush::class);
+        $customerPush->shouldReceive('send')->once()->with(
+            'customer-token',
+            'Taxi ride cancelled',
+            'Your taxi ride has been cancelled.',
+            ['type' => 'taxi_trip_cancelled', 'trip_id' => $trip],
+        )->andReturn('accepted');
+        (new SendTaxiCancellationPush($trip))->handle($customerPush);
+
+        // A queued offer job that runs after cancellation must skip the device.
+        (new SendTaxiOfferPush($offer))->handle($riderPush);
     }
 
     public function test_a_booking_waits_for_an_eligible_rider_and_expires_if_unclaimed(): void
@@ -177,14 +275,17 @@ class TaxiPilotTest extends TestCase
         $offer = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
             ->assertJsonPath('offer.trip_id', $trip)->json('offer.id');
         $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.id', $offer);
+        $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer', null);
         $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/decline")->assertOk()->assertJsonPath('offer', null);
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk()->assertJsonPath('trip.status', 'searching');
 
-        $nextOffer = $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])
+        $nextOffer = $this->asRider(12)->getJson(self::DRIVER.'/state')
             ->assertOk()->assertJsonPath('offer.trip_id', $trip)->json('offer.id');
         $this->asRider(12)->postJson(self::DRIVER."/offers/$nextOffer/accept")
             ->assertOk()->assertJsonPath('trip.status', 'assigned');
         $this->asCustomer()->postJson(self::CUSTOMER."/trips/$trip/cancel")->assertOk();
+        $this->assertCount(1, Queue::pushed(SendTaxiCancellationPush::class, fn ($job) => $job->tripId === $trip));
 
         $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)->assertCreated()->json('quote_id');
         $nextTrip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
@@ -193,6 +294,42 @@ class TaxiPilotTest extends TestCase
         $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$nextTrip")->assertOk()->assertJsonPath('trip.status', 'no_driver');
         $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertOk()->assertJsonPath('trip', null);
+    }
+
+    public function test_closest_rider_has_an_exclusive_offer_until_it_times_out(): void
+    {
+        $this->freezeSecond();
+        // The rider with the higher ID is closest based on the most recent GPS fix.
+        DB::table('rider_api_locations')->insert([
+            'rider_id' => 12, 'latitude' => 10.325, 'longitude' => 123.915, 'recorded_at' => now(),
+        ]);
+        $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.325, 'longitude' => 123.915],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
+        $this->assertDatabaseCount('taxi_offers', 0);
+        $first = $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.trip_id', $trip)
+            ->assertJsonPath('offer.expires_at', now()->addSeconds(20)->toIso8601String())
+            ->json('offer.id');
+
+        $this->travel(19)->seconds();
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.id', $first);
+        $this->travel(1)->seconds();
+
+        $this->asRider(12)->postJson(self::DRIVER."/offers/$first/accept")->assertConflict();
+        $second = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.trip_id', $trip)->json('offer.id');
+        $this->assertDatabaseHas('taxi_offers', ['id' => $first, 'status' => 'expired']);
+        $this->asRider(11)->postJson(self::DRIVER."/offers/$second/accept")
+            ->assertOk()->assertJsonPath('trip.status', 'assigned');
     }
 
     public function test_admin_can_review_waiting_rides_offers_and_available_drivers(): void
@@ -262,10 +399,10 @@ class TaxiPilotTest extends TestCase
         $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
             ->assertOk()->json('trip.id');
 
-        foreach ([11, 12] as $riderId) {
-            $this->asRider($riderId)->patchJson(self::DRIVER.'/availability', ['online' => true])
-                ->assertOk()->assertJsonPath('offer.trip_id', $trip);
-        }
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer.trip_id', $trip);
+        $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer', null);
 
         $this->app['auth']->forgetGuards();
         $this->actingAs($admin, 'web')->patch(route('dashboard.riders.taxi-enrollment', 11))

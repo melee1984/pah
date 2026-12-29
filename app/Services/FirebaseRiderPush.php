@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use DateTimeInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -9,8 +10,13 @@ use RuntimeException;
 class FirebaseRiderPush
 {
     /** @param array<string, string> $data */
-    public function send(string $deviceToken, string $title, string $body, array $data): void
-    {
+    public function send(
+        string $deviceToken,
+        string $title,
+        string $body,
+        array $data,
+        ?DateTimeInterface $expiresAt = null,
+    ): void {
         $credentials = $this->credentials();
         $accessToken = Cache::remember(
             'firebase-messaging-token:'.$credentials['project_id'],
@@ -18,20 +24,35 @@ class FirebaseRiderPush
             fn () => $this->accessToken($credentials),
         );
 
+        $message = [
+            'token' => $deviceToken,
+            'notification' => ['title' => $title, 'body' => $body],
+            'data' => $data,
+            'android' => [
+                'priority' => 'HIGH',
+                'notification' => [
+                    'channel_id' => 'new_bookings_v1',
+                    'sound' => 'new_booking_alert',
+                ],
+            ],
+        ];
+
+        if ($expiresAt !== null) {
+            $secondsRemaining = $expiresAt->getTimestamp() - now()->getTimestamp();
+            if ($secondsRemaining <= 0) {
+                return;
+            }
+
+            $message['android']['ttl'] = $secondsRemaining.'s';
+            $message['apns'] = [
+                'headers' => ['apns-expiration' => (string) $expiresAt->getTimestamp()],
+                'payload' => ['aps' => ['sound' => 'default']],
+            ];
+        }
+
         $response = Http::timeout(10)->withToken($accessToken)
             ->post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($credentials['project_id']).'/messages:send', [
-                'message' => [
-                    'token' => $deviceToken,
-                    'notification' => ['title' => $title, 'body' => $body],
-                    'data' => $data,
-                    'android' => [
-                        'priority' => 'HIGH',
-                        'notification' => [
-                            'channel_id' => 'new_bookings_v1',
-                            'sound' => 'new_booking_alert',
-                        ],
-                    ],
-                ],
+                'message' => $message,
             ]);
 
         if (! $response->successful()) {

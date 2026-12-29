@@ -87,7 +87,8 @@
                                         </td>
                                         <td>
                                             @forelse ($offers->get($ride->id, []) as $offer)
-                                                <div>{{ $offer->name ?: 'Rider #'.$offer->rider_id }} <small>· {{ ucfirst($expired && $offer->status === 'pending' ? 'expired' : $offer->status) }}</small></div>
+                                                @php($offerExpired = $offer->status === 'pending' && ($expired || ! $offer->expires_at || $now->greaterThanOrEqualTo($offer->expires_at)))
+                                                <div>{{ $offer->name ?: 'Rider #'.$offer->rider_id }} <small>· {{ ucfirst($offerExpired ? 'expired' : $offer->status) }}</small></div>
                                             @empty
                                                 No offers yet
                                             @endforelse
