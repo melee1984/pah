@@ -35,6 +35,8 @@ class TaxiPilotTest extends TestCase
             'taxi.motorcycle.google_maps_key' => 'test-taxi-maps-key',
             'taxi.preview.routes_key' => 'test-private-route-key',
             'taxi.enabled' => true,
+            'taxi.offer_seconds' => 20,
+            'taxi.search_seconds' => 120,
             'taxi.pilot_rider_ids' => [11, 12],
             'taxi.bounds' => ['south' => 10, 'north' => 11, 'west' => 123, 'east' => 124],
             'taxi.areas' => [],

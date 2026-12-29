@@ -205,7 +205,7 @@ class TaxiController
                 'id' => $id, 'quote_id' => $quote->id, 'customer_id' => $customer,
                 'active_customer_id' => $customer,
                 'status' => 'searching',
-                'search_deadline' => $now->copy()->addMinutes(2),
+                'search_deadline' => $now->copy()->addSeconds(config('taxi.search_seconds')),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
             $trip = $this->trip($id);
@@ -367,7 +367,7 @@ class TaxiController
                 }
 
                 $id = (string) Str::uuid();
-                $expiresAt = $now->copy()->addSeconds(20)->min(Carbon::parse($trip->search_deadline))->toDateTimeString();
+                $expiresAt = $now->copy()->addSeconds(config('taxi.offer_seconds'))->min(Carbon::parse($trip->search_deadline))->toDateTimeString();
                 DB::table('taxi_offers')->insert([
                     'id' => $id, 'trip_id' => $trip->id, 'rider_id' => $rider,
                     'status' => 'pending', 'expires_at' => $expiresAt,

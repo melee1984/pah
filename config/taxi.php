@@ -34,6 +34,9 @@ $areas = [
 return [
     'enabled' => (bool) env('PAHATUD_TAXI_ENABLED', false),
     'pilot_rider_ids' => $pilotRiders,
+    // How long one rider has to accept, and how long a booking looks for a rider in total.
+    'offer_seconds' => max(10, (int) (env('PAHATUD_TAXI_OFFER_SECONDS') ?: 30)),
+    'search_seconds' => max(30, (int) (env('PAHATUD_TAXI_SEARCH_SECONDS') ?: 180)),
     'motorcycle' => [
         'google_maps_key' => env('PAHATUD_TAXI_MOTORCYCLE_GOOGLE_MAPS_KEY'),
         'base_fare_centavos' => (int) env('PAHATUD_TAXI_MOTORCYCLE_BASE_FARE_CENTAVOS', 5500),
