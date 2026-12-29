@@ -157,7 +157,7 @@ class TaxiPilotTest extends TestCase
 
         $offer = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
             ->assertJsonPath('offer.destination', null)
-            ->assertJsonMissingPath('offer.pickup_coordinates')
+            ->assertJsonPath('offer.pickup_coordinates', ['latitude' => 10.32, 'longitude' => 123.91])
             ->assertJsonMissingPath('offer.destination_coordinates')
             ->json('offer.id');
         $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);

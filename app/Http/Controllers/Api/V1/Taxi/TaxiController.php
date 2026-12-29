@@ -668,8 +668,8 @@ class TaxiController
             'destination' => $masked ? null : $route['destination']['label'],
             'fare_centavos' => $quote->fare_centavos, 'earnings_centavos' => $quote->earnings_centavos,
             'expires_at' => Carbon::parse($offerExpiresAt ?? $trip->search_deadline)->toIso8601String(),
-        ] + ($masked ? [] : [
             'pickup_coordinates' => Arr::only($route['pickup'], ['latitude', 'longitude']),
+        ] + ($masked ? [] : [
             'destination_coordinates' => Arr::only($route['destination'], ['latitude', 'longitude']),
         ] + Arr::only($route, ['distance_meters', 'duration_seconds']));
     }
