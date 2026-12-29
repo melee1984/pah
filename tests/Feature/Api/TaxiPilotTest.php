@@ -67,6 +67,9 @@ class TaxiPilotTest extends TestCase
             $table->string('firstname')->nullable();
             $table->string('lastname')->nullable();
             $table->string('device_token_food')->nullable();
+            $table->string('device')->nullable();
+            $table->string('device_token')->nullable();
+            $table->timestamps();
         });
         Schema::create('rider', function (Blueprint $table) {
             $table->id();
@@ -204,10 +207,25 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('trip.pickup_pin', null);
     }
 
+    public function test_customer_device_registration_saves_the_token_used_by_taxi_pushes(): void
+    {
+        $this->asCustomer()->postJson('/api/mobile/token/submit', [
+            'token' => 'customer-fcm-token',
+            'device' => 'customer-device-id',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('users', [
+            'id' => 1,
+            'device_token_food' => 'customer-fcm-token',
+            'device' => 'customer-fcm-token',
+            'device_token' => 'customer-device-id',
+        ]);
+    }
+
     public function test_taxi_offer_and_cancellation_pushes_target_the_correct_devices_once(): void
     {
         $this->freezeSecond();
-        DB::table('users')->where('id', 1)->update(['device_token_food' => 'customer-token']);
+        DB::table('users')->where('id', 1)->update(['device' => 'customer-token']);
         DB::table('users')->where('id', 2)->update(['device_token_food' => 'other-customer-token']);
         DB::table('rider_api_devices')->insert([
             ['rider_id' => 11, 'push_token' => Crypt::encryptString('assigned-rider-token'), 'revoked_at' => null],

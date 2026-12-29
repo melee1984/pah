@@ -548,6 +548,7 @@ class OrderController extends Controller
         if ($request->input('token')!="") {
 			$user = $request->user();
 			$user->device = $request->input('token');
+            $user->device_token_food = $user->device;
 	        $user->device_token = $request->input('device');
 	        if (array_key_exists('platform', $validated)) {
 	            $user->device_platform = $validated['platform'];

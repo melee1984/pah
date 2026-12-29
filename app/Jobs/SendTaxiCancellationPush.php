@@ -18,17 +18,21 @@ class SendTaxiCancellationPush implements ShouldQueue
 
     public function handle(FirebasePush $push): void
     {
-        $token = DB::table('taxi_trips as trip')
+        $customer = DB::table('taxi_trips as trip')
             ->join('users as customer', 'customer.id', '=', 'trip.customer_id')
             ->where('trip.id', $this->tripId)
             ->where('trip.status', 'cancelled')
-            ->value('customer.device_token_food');
+            ->first(['customer.device_token_food', 'customer.device']);
+        $token = trim((string) $customer?->device_token_food);
+        if ($token === '') {
+            $token = trim((string) $customer?->device);
+        }
 
-        if (! is_string($token) || trim($token) === '') {
+        if ($token === '') {
             return;
         }
 
-        $push->send(trim($token), 'Taxi ride cancelled', 'Your taxi ride has been cancelled.', [
+        $push->send($token, 'Taxi ride cancelled', 'Your taxi ride has been cancelled.', [
             'type' => 'taxi_trip_cancelled',
             'trip_id' => $this->tripId,
         ]);
