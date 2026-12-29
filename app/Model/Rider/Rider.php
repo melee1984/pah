@@ -31,7 +31,29 @@ class Rider extends Model
         'date_join' => 'datetime',
         'approved_at' => 'datetime',
         'archived_at' => 'datetime',
+        'taxi_service_areas' => 'array',
     ];
+
+    public static function taxiEnrollmentOptions(): array
+    {
+        $areas = config('taxi.areas', []);
+
+        return $areas === [] ? ['global' => 'Accept taxi rides'] : array_map(fn (array $area) => $area['name'], $areas);
+    }
+
+    public function taxiServiceAreas(): array
+    {
+        if ($this->taxi_service_areas !== null) {
+            return array_values(array_intersect($this->taxi_service_areas, array_keys(self::taxiEnrollmentOptions())));
+        }
+
+        $areas = config('taxi.areas', []);
+        if ($areas === []) {
+            return in_array((int) $this->id, config('taxi.pilot_rider_ids', []), true) ? ['global'] : [];
+        }
+
+        return array_keys(array_filter($areas, fn (array $area) => in_array((int) $this->id, $area['rider_ids'], true)));
+    }
 
     public function wallet(): HasOne
     {

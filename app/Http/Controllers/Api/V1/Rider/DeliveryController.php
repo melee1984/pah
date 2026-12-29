@@ -1143,7 +1143,7 @@ class DeliveryController extends Controller
     {
         DB::table('rider')->where('id', $riderId)->lockForUpdate()->first();
 
-        if (config('taxi.enabled') && in_array($riderId, config('taxi.pilot_rider_ids', []), true)) {
+        if (config('taxi.enabled')) {
             abort_if(DB::table('taxi_trips')->where('active_rider_id', $riderId)
                 ->lockForUpdate()->first(['id']), 409, 'Finish your active taxi trip first.');
         }

@@ -256,6 +256,9 @@ Route::middleware('admin')->group(function () {
     Route::post('data/dashboard/rider-applications/{application}/decline', [RiderManagementController::class, 'declineApplication'])
         ->middleware('throttle:10,1')
         ->name('dashboard.rider-applications.decline');
+    Route::patch('data/dashboard/riders/{rider}/taxi-enrollment', [RiderManagementController::class, 'updateTaxiEnrollment'])
+        ->middleware('admin.manage')
+        ->name('dashboard.riders.taxi-enrollment');
     Route::post('data/dashboard/riders/{rider}/approve', [RiderManagementController::class, 'approve'])
         ->middleware('throttle:10,1')
         ->name('dashboard.riders.approve');

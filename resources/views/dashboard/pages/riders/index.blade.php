@@ -95,7 +95,7 @@
                 @else
                     <div class="table-responsive">
                         <table class="table admin-table">
-                            <thead><tr><th>Rider</th><th>Contact</th><th>City</th><th>Joined</th><th>Approval</th><th>Completed deliveries</th><th>Credits</th><th>Actions</th></tr></thead>
+                            <thead><tr><th>Rider</th><th>Contact</th><th>City</th><th>Joined</th><th>Approval</th><th>Completed deliveries</th><th>Credits</th>@if (auth()->user()->hasAnyRole(['admin', 'super']))<th>Taxi pilot</th>@endif<th>Actions</th></tr></thead>
                             <tbody>
                             @foreach ($riders as $rider)
                                 <tr>
@@ -117,6 +117,26 @@
                                     </td>
                                     <td><strong>{{ number_format($rider->completed_deliveries_count) }}</strong><small>Delivered successfully</small></td>
                                     <td><strong class="admin-money">₱{{ number_format((float) ($rider->wallet?->credit_amount ?? 0), 2) }}</strong></td>
+                                    @if (auth()->user()->hasAnyRole(['admin', 'super']))
+                                        <td>
+                                            @if ($rider->active && ! $rider->archived_at)
+                                                @php($enrolledAreas = $rider->taxiServiceAreas())
+                                                <form method="POST" action="{{ route('dashboard.riders.taxi-enrollment', $rider) }}">
+                                                    @csrf
+                                                    @method('PATCH')
+                                                    @foreach ($taxiEnrollmentOptions as $area => $label)
+                                                        <label class="d-block mb-1">
+                                                            <input type="checkbox" name="taxi_service_areas[]" value="{{ $area }}" @checked(in_array($area, $enrolledAreas, true))>
+                                                            {{ $label }}
+                                                        </label>
+                                                    @endforeach
+                                                    <button class="btn admin-btn-secondary btn-sm" type="submit" aria-label="Save taxi access for {{ $rider->name }}">Save taxi access</button>
+                                                </form>
+                                            @else
+                                                <small>Approval required</small>
+                                            @endif
+                                        </td>
+                                    @endif
                                     <td>
                                         <div class="d-flex flex-wrap" style="gap: 7px">
                                             <a class="btn admin-btn-secondary btn-sm" href="{{ route('dashboard.riders.show', $rider) }}"><i class="fas fa-eye mr-1"></i>View information</a>

@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -192,7 +193,9 @@ class RiderManagementController extends Controller
                 ->tap(fn ($query) => $this->cityScope->riders($query, 'rider.city'))
                 ->sum('credit_amount'),
         ];
-        return view('dashboard.pages.riders.index', compact('riders', 'applications', 'metrics', 'search', 'view'));
+        $taxiEnrollmentOptions = Rider::taxiEnrollmentOptions();
+
+        return view('dashboard.pages.riders.index', compact('riders', 'applications', 'metrics', 'search', 'view', 'taxiEnrollmentOptions'));
     }
 
     public function wallets(Request $request): View
@@ -454,6 +457,34 @@ class RiderManagementController extends Controller
         return $declined
             ? back()->with('success', $application->full_name.'\'s application was declined, the rider was archived, and an email was sent.')
             : back()->withErrors(['application' => 'Only pending rider applications can be declined.']);
+    }
+
+    public function updateTaxiEnrollment(Request $request, Rider $rider): RedirectResponse
+    {
+        $options = array_keys(Rider::taxiEnrollmentOptions());
+        $validated = $request->validate([
+            'taxi_service_areas' => ['sometimes', 'array', 'max:'.count($options)],
+            'taxi_service_areas.*' => ['string', 'distinct', Rule::in($options)],
+        ]);
+        $areas = array_values(array_intersect($options, $validated['taxi_service_areas'] ?? []));
+
+        DB::transaction(function () use ($rider, $areas) {
+            $lockedRider = Rider::query()->lockForUpdate()->findOrFail($rider->id);
+            if ($lockedRider->archived_at || ! $lockedRider->active) {
+                throw ValidationException::withMessages(['taxi_service_areas' => 'Approve the rider account before changing taxi access.']);
+            }
+
+            if (DB::table('taxi_trips')->where('active_rider_id', $rider->id)->exists()) {
+                throw ValidationException::withMessages(['taxi_service_areas' => 'Wait for this rider to finish their active taxi trip before changing taxi access.']);
+            }
+
+            $lockedRider->forceFill(['taxi_service_areas' => $areas])->save();
+            if ($areas === []) {
+                DB::table('taxi_driver_availability')->where('rider_id', $rider->id)->update(['online' => false]);
+            }
+        }, 3);
+
+        return back()->with('success', 'Taxi access updated for '.$rider->name.'.');
     }
 
     public function archive(Rider $rider): RedirectResponse

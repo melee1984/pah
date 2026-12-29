@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Model\Rider\Rider;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -21,22 +22,19 @@ class TaxiRideController
         $active = ['assigned', 'arrived', 'in_progress'];
         $carRiders = config('taxi.car.rider_ids', []);
         $areas = config('taxi.areas', []);
-        $riderIds = $areas === []
-            ? config('taxi.pilot_rider_ids', [])
-            : array_unique(array_merge(...array_column($areas, 'rider_ids')));
-        $riders = DB::table('taxi_driver_availability as availability')
-            ->join('rider', 'rider.id', '=', 'availability.rider_id')
-            ->whereIn('rider.id', $riderIds)
+        $riders = Rider::query()
+            ->join('taxi_driver_availability as availability', 'rider.id', '=', 'availability.rider_id')
             ->where('availability.online', true)
             ->where('availability.updated_at', '>', $now->copy()->subSeconds(30))
             ->whereNotIn('rider.id', DB::table('taxi_trips')->whereNotNull('active_rider_id')->select('active_rider_id'))
             ->whereNotIn('rider.id', DB::table('rider_api_deliveries')->whereNotNull('rider_id')
                 ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->select('rider_id'))
             ->orderBy('rider.name')->orderBy('rider.id')
-            ->get(['rider.id', 'rider.name'])
+            ->get(['rider.*'])
+            ->filter(fn (Rider $rider) => $rider->taxiServiceAreas() !== [])
             ->map(function ($rider) use ($areas, $carRiders) {
                 $rider->vehicle = in_array((int) $rider->id, $carRiders, true) ? 'Car' : 'Motorcycle';
-                $rider->areas = array_column(array_filter($areas, fn ($area) => in_array((int) $rider->id, $area['rider_ids'], true)), 'name');
+                $rider->areas = array_column(array_intersect_key($areas, array_flip($rider->taxiServiceAreas())), 'name');
 
                 return $rider;
             });

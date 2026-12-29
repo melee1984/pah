@@ -63,6 +63,9 @@ class TaxiPilotTest extends TestCase
         Schema::create('rider', function (Blueprint $table) {
             $table->id();
             $table->string('name')->nullable();
+            $table->boolean('active')->default(true);
+            $table->timestamp('archived_at')->nullable();
+            $table->timestamps();
         });
         Schema::create('rider_api_deliveries', function (Blueprint $table) {
             $table->id();
@@ -70,6 +73,7 @@ class TaxiPilotTest extends TestCase
             $table->string('current_state');
         });
         (require database_path('migrations/2026_12_27_000000_create_taxi_tables.php'))->up();
+        (require database_path('migrations/2026_12_29_000000_add_taxi_service_areas_to_rider_table.php'))->up();
 
         DB::table('users')->insert([
             ['id' => 1, 'api_token' => 'test-customer'],
@@ -225,6 +229,50 @@ class TaxiPilotTest extends TestCase
         $this->get('/data/dashboard/ride-requests?status=history')->assertOk()
             ->assertSee('Test pickup')->assertSee('Expired');
         $this->get('/data/dashboard/ride-requests')->assertOk()->assertDontSee('Test pickup');
+    }
+
+    public function test_admin_can_enroll_multiple_riders_and_revoke_existing_taxi_access(): void
+    {
+        config(['taxi.areas' => [
+            'pilot-city' => [
+                'name' => 'Pilot City',
+                'bounds' => config('taxi.bounds'),
+                'rider_ids' => [11],
+            ],
+        ]]);
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk();
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertForbidden();
+
+        (require database_path('migrations/2025_06_09_061326_create_permission_tables.php'))->up();
+        $this->app[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        $admin = User::findOrFail(2);
+        $admin->assignRole(\Spatie\Permission\Models\Role::create(['name' => 'admin', 'guard_name' => 'web']));
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($admin, 'web');
+
+        foreach ([11, 12] as $riderId) {
+            $this->patch(route('dashboard.riders.taxi-enrollment', $riderId), ['taxi_service_areas' => ['pilot-city']])
+                ->assertRedirect()->assertSessionHasNoErrors();
+        }
+
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+
+        foreach ([11, 12] as $riderId) {
+            $this->asRider($riderId)->patchJson(self::DRIVER.'/availability', ['online' => true])
+                ->assertOk()->assertJsonPath('offer.trip_id', $trip);
+        }
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($admin, 'web')->patch(route('dashboard.riders.taxi-enrollment', 11))
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertForbidden();
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.trip_id', $trip);
     }
 
     public function test_motorcycle_quotes_require_a_road_distance(): void

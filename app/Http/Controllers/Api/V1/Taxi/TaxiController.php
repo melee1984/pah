@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Taxi;
 
 use App\Model\DeliveryDistance;
+use App\Model\Rider\Rider;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -266,7 +267,7 @@ class TaxiController
     private function nextOffer(int $rider): ?array
     {
         return DB::transaction(function () use ($rider) {
-            $this->lockRider($rider);
+            $driver = $this->enrolledRider($rider, lock: true);
             if (! DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists()
                 || DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
                 || DB::table('rider_api_deliveries')->where('rider_id', $rider)
@@ -286,7 +287,7 @@ class TaxiController
 
             foreach ($candidates as $candidate) {
                 $route = json_decode($candidate->route, true, flags: JSON_THROW_ON_ERROR);
-                if (! $this->riderCanServe($rider, $route)) {
+                if (! $this->riderCanServe($driver, $route)) {
                     continue;
                 }
 
@@ -311,16 +312,17 @@ class TaxiController
         }, 3);
     }
 
-    private function riderCanServe(int $rider, array $route): bool
+    private function riderCanServe(Rider $rider, array $route): bool
     {
         $car = ($route['vehicle_type'] ?? 'motorcycle') === 'car';
-        if ($car !== in_array($rider, config('taxi.car.rider_ids', []), true) || ($car && ! $this->carEnabled())) {
+        if ($car !== in_array((int) $rider->id, config('taxi.car.rider_ids', []), true) || ($car && ! $this->carEnabled())) {
             return false;
         }
 
         $areas = config('taxi.areas', []);
+        $enrolledAreas = $rider->taxiServiceAreas();
         if ($areas === []) {
-            return in_array($rider, config('taxi.pilot_rider_ids', []), true);
+            return in_array('global', $enrolledAreas, true);
         }
 
         $selected = $route['service_area'] ?? null;
@@ -328,9 +330,9 @@ class TaxiController
             $areas = array_intersect_key($areas, [$selected => true]);
         }
 
-        foreach ($areas as $area) {
+        foreach ($areas as $id => $area) {
             if ($this->stopsWithin($route, $area['bounds'])) {
-                return in_array($rider, $area['rider_ids'], true);
+                return in_array($id, $enrolledAreas, true);
             }
         }
 
@@ -342,7 +344,7 @@ class TaxiController
         $rider = $this->driver($request);
         $data = $request->validate(['online' => ['required', 'boolean']]);
         DB::transaction(function () use ($rider, $data) {
-            $this->lockRider($rider);
+            $this->enrolledRider($rider, lock: true);
             abort_if(! $data['online'] && DB::table('taxi_trips')->where('active_rider_id', $rider)->exists(), 409, 'Finish the current trip before going offline.');
             DB::table('taxi_driver_availability')->upsert(
                 [['rider_id' => $rider, 'online' => $data['online'], 'updated_at' => now()]],
@@ -358,7 +360,7 @@ class TaxiController
     {
         $rider = $this->driver($request);
         $trip = DB::transaction(function () use ($rider, $offer) {
-            $this->lockRider($rider);
+            $driver = $this->enrolledRider($rider, lock: true);
             $record = $this->ownedOffer($rider, $offer);
             $trip = $this->trip($record->trip_id, true);
             $record = $this->ownedOffer($rider, $offer, true);
@@ -367,6 +369,9 @@ class TaxiController
             }
             abort_unless($record->status === 'pending' && $trip->status === 'searching'
                 && now()->lessThan($trip->search_deadline), 409, 'This offer is no longer available.');
+            $route = DB::table('taxi_quotes')->where('id', $trip->quote_id)->value('route');
+            abort_unless($this->riderCanServe($driver, json_decode($route, true, flags: JSON_THROW_ON_ERROR)),
+                409, 'This offer is no longer available.');
             abort_unless(DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists(), 409, 'Go online to accept offers.');
             abort_if(DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
                 || DB::table('rider_api_deliveries')->where('rider_id', $rider)
@@ -389,7 +394,7 @@ class TaxiController
     {
         $rider = $this->driver($request);
         DB::transaction(function () use ($rider, $offer) {
-            $this->lockRider($rider);
+            $this->enrolledRider($rider, lock: true);
             $record = $this->ownedOffer($rider, $offer);
             $this->trip($record->trip_id, true);
             DB::table('taxi_offers')->where('id', $offer)->where('status', 'pending')->update(['status' => 'declined']);
@@ -486,18 +491,17 @@ class TaxiController
     {
         $this->enabled();
         $rider = (int) $request->attributes->get('rider')->id;
-        $areas = config('taxi.areas', []);
-        $riderIds = $areas === []
-            ? config('taxi.pilot_rider_ids')
-            : array_merge(...array_column($areas, 'rider_ids'));
-        abort_unless(in_array($rider, $riderIds, true), 403, 'Your account is not enrolled in the taxi pilot.');
+        $this->enrolledRider($rider);
 
         return $rider;
     }
 
-    private function lockRider(int $rider): void
+    private function enrolledRider(int $id, bool $lock = false): Rider
     {
-        abort_unless(DB::table('rider')->where('id', $rider)->lockForUpdate()->first(['id']), 404);
+        $rider = Rider::query()->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($id);
+        abort_unless($rider->taxiServiceAreas() !== [], 403, 'Your account is not enrolled in the taxi pilot.');
+
+        return $rider;
     }
 
     private function trip(string $id, bool $lock = false): object
