@@ -58,7 +58,10 @@ class TaxiPilotTest extends TestCase
             $table->id();
             $table->string('api_token')->nullable();
         });
-        Schema::create('rider', fn (Blueprint $table) => $table->id());
+        Schema::create('rider', function (Blueprint $table) {
+            $table->id();
+            $table->string('name')->nullable();
+        });
         Schema::create('rider_api_deliveries', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('rider_id');
@@ -147,6 +150,73 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('trip.booking.distance_meters', 1502)
             ->assertJsonPath('trip.booking.duration_seconds', 425)
             ->assertJsonPath('trip.pickup_pin', null);
+    }
+
+    public function test_a_booking_waits_for_an_eligible_rider_and_expires_if_unclaimed(): void
+    {
+        $route = [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ];
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->assertJsonPath('trip.status', 'searching')->json('trip.id');
+        $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertOk()->assertJsonPath('trip.id', $trip);
+        $this->assertDatabaseCount('taxi_offers', 0);
+
+        DB::table('rider_api_deliveries')->insert(['rider_id' => 11, 'current_state' => 'picked_up']);
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer', null);
+        DB::table('rider_api_deliveries')->update(['current_state' => 'delivered']);
+        $offer = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.trip_id', $trip)->json('offer.id');
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.id', $offer);
+        $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/decline")->assertOk()->assertJsonPath('offer', null);
+        $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk()->assertJsonPath('trip.status', 'searching');
+
+        $nextOffer = $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer.trip_id', $trip)->json('offer.id');
+        $this->asRider(12)->postJson(self::DRIVER."/offers/$nextOffer/accept")
+            ->assertOk()->assertJsonPath('trip.status', 'assigned');
+        $this->asCustomer()->postJson(self::CUSTOMER."/trips/$trip/cancel")->assertOk();
+
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)->assertCreated()->json('quote_id');
+        $nextTrip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+        $this->travel(2)->minutes();
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
+        $this->asCustomer()->getJson(self::CUSTOMER."/trips/$nextTrip")->assertOk()->assertJsonPath('trip.status', 'no_driver');
+        $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertOk()->assertJsonPath('trip', null);
+    }
+
+    public function test_admin_can_review_waiting_rides_offers_and_available_drivers(): void
+    {
+        $route = [
+            'pickup' => ['label' => 'Test pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Test destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ];
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', $route)->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+        DB::table('rider')->where('id', 11)->update(['name' => 'Test rider']);
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('offer.trip_id', $trip);
+
+        (require database_path('migrations/2025_06_09_061326_create_permission_tables.php'))->up();
+        $this->app[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        $admin = User::findOrFail(2);
+        $admin->assignRole(\Spatie\Permission\Models\Role::create(['name' => 'admin', 'guard_name' => 'web']));
+        $this->app['auth']->forgetGuards();
+        $this->withoutVite()->actingAs($admin, 'web')->get('/data/dashboard/ride-requests')
+            ->assertOk()
+            ->assertSee('Test pickup')
+            ->assertSee('Test destination')
+            ->assertSee('Test rider')
+            ->assertSee('Pending');
+        $this->travel(2)->minutes();
+        $this->get('/data/dashboard/ride-requests?status=history')->assertOk()
+            ->assertSee('Test pickup')->assertSee('Expired');
+        $this->get('/data/dashboard/ride-requests')->assertOk()->assertDontSee('Test pickup');
     }
 
     public function test_motorcycle_quotes_require_a_road_distance(): void

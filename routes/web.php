@@ -193,6 +193,7 @@ Route::get('/data/dashboard/logout', [DashboardController::class, 'logout'])->na
 Route::middleware('admin')->group(function () {
 
     Route::middleware('admin.manage')->group(function () {
+        Route::get('data/dashboard/ride-requests', \App\Http\Controllers\Admin\TaxiRideController::class)->name('dashboard.taxi-rides');
         Route::get('data/dashboard/blog', [\App\Http\Controllers\Admin\BlogPostController::class, 'index'])->name('dashboard.blog.index');
         Route::get('data/dashboard/blog/create', [\App\Http\Controllers\Admin\BlogPostController::class, 'create'])->name('dashboard.blog.create');
         Route::post('data/dashboard/blog', [\App\Http\Controllers\Admin\BlogPostController::class, 'store'])->name('dashboard.blog.store');

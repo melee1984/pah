@@ -191,36 +191,16 @@ class TaxiController
             $route = json_decode($quote->route, true, flags: JSON_THROW_ON_ERROR);
             $car = ($route['vehicle_type'] ?? 'motorcycle') === 'car';
             abort_if($car && ! $this->carEnabled(), 422, 'Car rides are currently unavailable.');
-            $area = $this->serviceAreaForRoute($route);
-            $riderIds = $area === null
-                ? config('taxi.pilot_rider_ids')
-                : config('taxi.areas')[$area]['rider_ids'];
-            $carRiderIds = config('taxi.car.rider_ids', []);
-            $riderIds = $car
-                ? array_intersect($riderIds, $carRiderIds)
-                : array_diff($riderIds, $carRiderIds);
-            $riders = DB::table('taxi_driver_availability')->where('online', true)
-                ->whereIn('rider_id', $riderIds)
-                ->where('updated_at', '>', now()->subSeconds(30))
-                ->whereNotIn('rider_id', DB::table('taxi_trips')->whereNotNull('active_rider_id')->select('active_rider_id'))
-                ->whereNotIn('rider_id', DB::table('rider_api_deliveries')->whereNotNull('rider_id')
-                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->select('rider_id'))
-                ->orderByDesc('updated_at')->limit(10)->pluck('rider_id');
+            $this->serviceAreaForRoute($route);
             $id = (string) Str::uuid();
             $now = now();
             DB::table('taxi_trips')->insert([
                 'id' => $id, 'quote_id' => $quote->id, 'customer_id' => $customer,
-                'active_customer_id' => $riders->isEmpty() ? null : $customer,
-                'status' => $riders->isEmpty() ? 'no_driver' : 'searching',
+                'active_customer_id' => $customer,
+                'status' => 'searching',
                 'search_deadline' => $now->copy()->addMinutes(2),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
-            foreach ($riders as $rider) {
-                DB::table('taxi_offers')->insert([
-                    'id' => (string) Str::uuid(), 'trip_id' => $id,
-                    'rider_id' => $rider, 'status' => 'pending',
-                ]);
-            }
             $trip = $this->trip($id);
             $this->event($id, $trip->status);
 
@@ -274,18 +254,87 @@ class TaxiController
         // An update may report zero affected rows when the heartbeat timestamp is unchanged.
         $available = $available || $online->exists();
         $trip = DB::table('taxi_trips')->where('active_rider_id', $rider)->first();
-        $offer = $available && ! $trip
-            ? DB::table('taxi_offers')->join('taxi_trips', 'taxi_trips.id', '=', 'taxi_offers.trip_id')
-                ->where('taxi_offers.rider_id', $rider)->where('taxi_offers.status', 'pending')
-                ->where('taxi_trips.status', 'searching')->where('search_deadline', '>', now())
-                ->orderBy('taxi_trips.created_at')->first(['taxi_offers.id', 'taxi_offers.trip_id'])
-            : null;
+        $offer = $available && ! $trip ? $this->nextOffer($rider) : null;
 
         return response()->json([
             'online' => $available,
-            'offer' => $offer ? $this->booking($this->trip($offer->trip_id), $offer->id, true) : null,
+            'offer' => $offer,
             'trip' => $trip ? $this->payload($trip) : null,
         ]);
+    }
+
+    private function nextOffer(int $rider): ?array
+    {
+        return DB::transaction(function () use ($rider) {
+            $this->lockRider($rider);
+            if (! DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists()
+                || DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
+                || DB::table('rider_api_deliveries')->where('rider_id', $rider)
+                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->exists()) {
+                return null;
+            }
+
+            $candidates = DB::table('taxi_trips')
+                ->join('taxi_quotes', 'taxi_quotes.id', '=', 'taxi_trips.quote_id')
+                ->leftJoin('taxi_offers', function ($join) use ($rider) {
+                    $join->on('taxi_offers.trip_id', '=', 'taxi_trips.id')->where('taxi_offers.rider_id', $rider);
+                })
+                ->where('taxi_trips.status', 'searching')->where('taxi_trips.search_deadline', '>', now())
+                ->where(fn ($query) => $query->whereNull('taxi_offers.id')->orWhere('taxi_offers.status', 'pending'))
+                ->orderBy('taxi_trips.created_at')->orderBy('taxi_trips.id')
+                ->get(['taxi_trips.id', 'taxi_quotes.route', 'taxi_offers.id as offer_id']);
+
+            foreach ($candidates as $candidate) {
+                $route = json_decode($candidate->route, true, flags: JSON_THROW_ON_ERROR);
+                if (! $this->riderCanServe($rider, $route)) {
+                    continue;
+                }
+
+                $trip = $this->trip($candidate->id, true);
+                if ($trip->status !== 'searching' || now()->greaterThanOrEqualTo($trip->search_deadline)) {
+                    continue;
+                }
+
+                $offer = $candidate->offer_id;
+                if ($offer === null) {
+                    $offer = (string) Str::uuid();
+                    DB::table('taxi_offers')->insert([
+                        'id' => $offer, 'trip_id' => $trip->id,
+                        'rider_id' => $rider, 'status' => 'pending',
+                    ]);
+                }
+
+                return $this->booking($trip, $offer, true);
+            }
+
+            return null;
+        }, 3);
+    }
+
+    private function riderCanServe(int $rider, array $route): bool
+    {
+        $car = ($route['vehicle_type'] ?? 'motorcycle') === 'car';
+        if ($car !== in_array($rider, config('taxi.car.rider_ids', []), true) || ($car && ! $this->carEnabled())) {
+            return false;
+        }
+
+        $areas = config('taxi.areas', []);
+        if ($areas === []) {
+            return in_array($rider, config('taxi.pilot_rider_ids', []), true);
+        }
+
+        $selected = $route['service_area'] ?? null;
+        if ($selected !== null) {
+            $areas = array_intersect_key($areas, [$selected => true]);
+        }
+
+        foreach ($areas as $area) {
+            if ($this->stopsWithin($route, $area['bounds'])) {
+                return in_array($rider, $area['rider_ids'], true);
+            }
+        }
+
+        return false;
     }
 
     public function availability(Request $request): JsonResponse
@@ -340,13 +389,10 @@ class TaxiController
     {
         $rider = $this->driver($request);
         DB::transaction(function () use ($rider, $offer) {
+            $this->lockRider($rider);
             $record = $this->ownedOffer($rider, $offer);
-            $trip = $this->trip($record->trip_id, true);
+            $this->trip($record->trip_id, true);
             DB::table('taxi_offers')->where('id', $offer)->where('status', 'pending')->update(['status' => 'declined']);
-            if ($trip->status === 'searching' && ! DB::table('taxi_offers')
-                ->where('trip_id', $trip->id)->where('status', 'pending')->exists()) {
-                $this->transition($trip, 'no_driver');
-            }
         }, 3);
 
         return $this->driverState($request);

@@ -2,6 +2,7 @@
     $marketplaceOpen = Request::is(
         'data/dashboard/orders*',
         'data/dashboard/bookings*',
+        'data/dashboard/ride-requests*',
         'data/dashboard/booking*',
         'data/dashboard/merchant*',
         'data/dashboard/promotions*',
@@ -43,6 +44,9 @@
         <ul class="nav nav-treeview">
             <li class="nav-item"><a href="{{ route('dashboard.orders') }}" class="nav-link {{ Request::is('data/dashboard/orders*') ? 'active' : '' }}"><i class="nav-icon fas fa-shopping-bag"></i><p>Orders</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.bookings') }}" class="nav-link {{ Request::is('data/dashboard/bookings*') || Request::is('data/dashboard/booking*') ? 'active' : '' }}"><i class="nav-icon fas fa-route"></i><p>Deliveries</p></a></li>
+            @if (request()->attributes->get('can_manage_managers', false))
+            <li class="nav-item"><a href="{{ route('dashboard.taxi-rides') }}" class="nav-link {{ Request::is('data/dashboard/ride-requests*') ? 'active' : '' }}"><i class="nav-icon fas fa-car"></i><p>Ride requests</p></a></li>
+            @endif
             <li class="nav-item"><a href="{{ route('dashboard.merchant') }}" class="nav-link {{ Request::is('data/dashboard/merchant*') ? 'active' : '' }}"><i class="nav-icon fas fa-store-alt"></i><p>Merchant partners</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.promotions.index') }}" class="nav-link {{ Request::is('data/dashboard/promotions*') ? 'active' : '' }}"><i class="nav-icon fas fa-bullhorn"></i><p>Promotions</p></a></li>
             <li class="nav-item"><a href="{{ route('dashboard.coupons.index') }}" class="nav-link {{ Request::is('data/dashboard/coupons*') ? 'active' : '' }}"><i class="nav-icon fas fa-ticket-alt"></i><p>Discount coupons</p></a></li>
