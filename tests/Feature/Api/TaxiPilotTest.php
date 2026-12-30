@@ -333,7 +333,8 @@ class TaxiPilotTest extends TestCase
             ->assertOk()->json('trip.id');
 
         $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer', null);
-        $this->assertDatabaseCount('taxi_offers', 0);
+        $this->assertDatabaseCount('taxi_offers', 1);
+        $this->assertDatabaseHas('taxi_offers', ['trip_id' => $trip, 'rider_id' => 12, 'status' => 'pending']);
         $first = $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()
             ->assertJsonPath('offer.trip_id', $trip)
             ->assertJsonPath('offer.expires_at', now()->addSeconds(20)->toIso8601String())
@@ -350,6 +351,59 @@ class TaxiPilotTest extends TestCase
         $this->assertDatabaseHas('taxi_offers', ['id' => $first, 'status' => 'expired']);
         $this->asRider(11)->postJson(self::DRIVER."/offers/$second/accept")
             ->assertOk()->assertJsonPath('trip.status', 'assigned');
+    }
+
+    public function test_booking_offers_the_ride_to_riders_whose_app_is_in_the_background(): void
+    {
+        $this->freezeSecond();
+        foreach ([11, 12] as $rider) {
+            $this->asRider($rider)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        }
+        // Neither app checks in again, and the last positions are ten minutes old.
+        $this->travel(10)->minutes();
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->assertJsonPath('trip.status', 'searching')->json('trip.id');
+
+        $first = DB::table('taxi_offers')->where('trip_id', $trip)->sole();
+        $this->assertSame(11, (int) $first->rider_id);
+        Queue::assertPushed(SendTaxiOfferPush::class, fn ($job) => $job->offerId === $first->id);
+        $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk();
+        $this->assertDatabaseCount('taxi_offers', 1);
+
+        // The customer's refresh passes an unanswered offer to the next rider.
+        $this->travel(20)->seconds();
+        $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertOk();
+        $this->assertDatabaseHas('taxi_offers', ['id' => $first->id, 'status' => 'expired']);
+        $second = DB::table('taxi_offers')->where('trip_id', $trip)->where('rider_id', 12)->sole();
+        Queue::assertPushed(SendTaxiOfferPush::class, 2);
+
+        $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('offer.id', $second->id);
+        $this->asRider(12)->postJson(self::DRIVER."/offers/$second->id/accept")
+            ->assertOk()->assertJsonPath('trip.status', 'assigned');
+    }
+
+    public function test_booking_skips_riders_who_are_offline_busy_or_have_an_old_location(): void
+    {
+        foreach ([11, 12] as $rider) {
+            $this->asRider($rider)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        }
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => false])->assertOk();
+        DB::table('rider_api_deliveries')->insert(['rider_id' => 12, 'current_state' => 'picked_up']);
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])->assertOk()->json('trip.id');
+        $this->assertDatabaseCount('taxi_offers', 0);
+
+        DB::table('rider_api_deliveries')->update(['current_state' => 'delivered']);
+        DB::table('rider_api_locations')->update(['recorded_at' => now()->subMinutes(13)]);
+        $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk();
+        $this->assertDatabaseCount('taxi_offers', 0);
     }
 
     public function test_admin_can_review_waiting_rides_offers_and_available_drivers(): void

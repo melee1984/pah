@@ -23,9 +23,9 @@ class RiderApiLocation extends Model
     }
 
     /** @return array{CarbonInterface, CarbonInterface} */
-    public static function dispatchWindow(CarbonInterface $now): array
+    public static function dispatchWindow(CarbonInterface $now, ?int $maxAgeMinutes = null): array
     {
-        $maxAgeMinutes = max(1, (int) config('rider.offer_location_max_age_minutes', 5));
+        $maxAgeMinutes = max(1, $maxAgeMinutes ?? (int) config('rider.offer_location_max_age_minutes', 5));
 
         return [$now->copy()->subMinutes($maxAgeMinutes), $now->copy()->addMinute()];
     }
