@@ -2,11 +2,17 @@
 
 namespace Tests\Feature\Api;
 
+use App\Jobs\SendConversationMessagePush;
+use App\Model\Rider\Rider;
+use App\Services\FirebasePush;
+use App\Services\RiderApiService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -75,6 +81,84 @@ class UserCommunicationApiTest extends TestCase
                 'body' => 'Unauthorized message.',
             ])
             ->assertNotFound();
+    }
+
+    public function test_food_customer_and_rider_message_each_other(): void
+    {
+        Queue::fake([SendConversationMessagePush::class]);
+        $customer = $this->createUser('customer@example.com');
+        $riderUser = $this->createUser('rider@example.com');
+        $chat = $this->createCustomerConversation($customer);
+        $rider = Rider::query()->firstOrFail();
+        $this->partialMock(RiderApiService::class, function ($mock) use ($rider) {
+            $mock->shouldReceive('riderForUser')->andReturn($rider);
+            $mock->shouldReceive('rider')->andReturn($rider);
+            $mock->shouldReceive('accountStatus')->andReturn(['allowed' => true]);
+        });
+        DB::table('rider_api_deliveries')->update(['customer_name' => 'Lara Cruz', 'merchant_name' => 'Lola Cafe']);
+        $orderId = DB::table('order')->value('id');
+
+        $this->apiAs($customer)->getJson('/api/v1/user/conversations')->assertOk()
+            ->assertJsonPath('conversations.0.order_id', $orderId)
+            ->assertJsonPath('conversations.0.booking_type', 'food')
+            ->assertJsonPath('conversations.0.rider_name', 'Test Rider')
+            ->assertJsonPath('conversations.0.unread_count', 1)
+            ->assertJsonPath('conversations.0.last_message.body', 'I am on my way.');
+        $this->apiAs($customer)->postJson("/api/v1/user/conversations/$chat/messages", [
+            'client_message_id' => (string) Str::uuid(), 'body' => 'Leave it at the desk.',
+        ])->assertCreated();
+
+        $this->riderAs($riderUser)->getJson('/api/v1/rider/conversations')->assertOk()
+            ->assertJsonPath('conversations.0.title', 'Lara Cruz')
+            ->assertJsonPath('conversations.0.subtitle', 'Food order · Lola Cafe')
+            ->assertJsonPath('conversations.0.unread_count', 1)
+            ->assertJsonPath('conversations.0.last_message.body', 'Leave it at the desk.');
+        $this->riderAs($riderUser)->postJson("/api/v1/rider/conversations/$chat/messages", [
+            'client_message_id' => (string) Str::uuid(), 'body' => 'Okay, thank you.',
+        ])->assertCreated();
+        $this->apiAs($customer)->getJson("/api/v1/user/conversations/$chat")->assertOk()
+            ->assertJsonPath('messages.*.body', ['I am on my way.', 'Leave it at the desk.', 'Okay, thank you.']);
+
+        DB::table('rider_api_devices')->insert([
+            'reference' => (string) Str::uuid(), 'rider_id' => $rider->id, 'device_key' => 'phone', 'platform' => 'android',
+            'push_token' => Crypt::encryptString('rider-token'), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $firebase = \Mockery::mock(FirebasePush::class);
+        $firebase->shouldReceive('send')->once()->withArgs(fn ($token, $title, $body, $data) => $token === 'rider-token'
+            && $body === 'Leave it at the desk.' && $data['conversation_id'] === $chat && $data['booking_type'] === 'food')
+            ->andReturn('sent');
+        Queue::pushed(SendConversationMessagePush::class)->first()->handle($firebase);
+
+        DB::table('rider_api_deliveries')->update(['current_state' => 'delivered']);
+        $this->apiAs($customer)->postJson("/api/v1/user/conversations/$chat/messages", [
+            'client_message_id' => (string) Str::uuid(), 'body' => 'Too late.',
+        ])->assertForbidden();
+    }
+
+    public function test_long_conversations_keep_showing_the_newest_messages(): void
+    {
+        $user = $this->createUser('customer@example.com');
+        $chat = $this->createCustomerConversation($user);
+        $conversationId = DB::table('rider_api_conversations')->value('id');
+        foreach (range(1, 60) as $number) {
+            DB::table('rider_api_messages')->insert([
+                'reference' => (string) Str::uuid(), 'conversation_id' => $conversationId,
+                'client_message_id' => (string) Str::uuid(), 'sender_type' => 'rider',
+                'body' => "Message $number", 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->apiAs($user)->getJson("/api/v1/user/conversations/$chat")->assertOk()
+            ->assertJsonCount(50, 'messages')
+            ->assertJsonPath('messages.0.body', 'Message 11')
+            ->assertJsonPath('messages.49.body', 'Message 60');
+    }
+
+    private function riderAs(User $user): static
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->actingAs($user, 'sanctum')->withHeader('X-Admin-Request', 'apiRequestHandle001');
     }
 
     private function createUser(string $email): User

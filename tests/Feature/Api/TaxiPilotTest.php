@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Jobs\SendConversationMessagePush;
 use App\Jobs\SendTaxiCancellationPush;
 use App\Jobs\SendTaxiOfferPush;
 use App\Model\Rider\Rider;
@@ -10,12 +11,14 @@ use App\Services\FirebaseRiderPush;
 use App\Services\RiderApiService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class TaxiPilotTest extends TestCase
@@ -43,7 +46,7 @@ class TaxiPilotTest extends TestCase
             'taxi.areas' => [],
             'taxi.car' => ['fare_centavos' => 0, 'earnings_centavos' => 0, 'rider_ids' => []],
         ]);
-        Queue::fake([SendTaxiOfferPush::class, SendTaxiCancellationPush::class]);
+        Queue::fake([SendTaxiOfferPush::class, SendTaxiCancellationPush::class, SendConversationMessagePush::class]);
         Http::preventStrayRequests();
         Http::fake([
             'https://routes.googleapis.com/directions/v2:computeRoutes' => Http::response([
@@ -83,8 +86,49 @@ class TaxiPilotTest extends TestCase
         });
         Schema::create('rider_api_deliveries', function (Blueprint $table) {
             $table->id();
+            $table->uuid('reference')->nullable();
             $table->unsignedBigInteger('rider_id');
+            $table->unsignedBigInteger('legacy_order_id')->nullable();
+            $table->unsignedBigInteger('legacy_booking_id')->nullable();
             $table->string('current_state');
+        });
+        foreach (['order', 'bookings'] as $bookings) {
+            Schema::create($bookings, function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('user_id');
+            });
+        }
+        Schema::create('rider_api_conversations', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('reference');
+            $table->unsignedBigInteger('rider_id');
+            $table->string('type', 20);
+            $table->uuid('delivery_reference')->nullable();
+            $table->string('subject')->nullable();
+            $table->timestamp('closed_at')->nullable();
+            $table->timestamp('last_message_at')->nullable();
+            $table->timestamps();
+        });
+        (require database_path('migrations/2026_09_15_000000_add_rider_message_visibility_to_rider_api_conversations.php'))->up();
+        Schema::create('rider_api_messages', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('reference');
+            $table->unsignedBigInteger('conversation_id');
+            $table->uuid('client_message_id')->unique();
+            $table->string('sender_type', 20);
+            $table->text('body');
+            $table->string('status', 20)->default('sent');
+            $table->timestamp('delivered_at')->nullable();
+            $table->timestamp('read_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('rider_api_message_attachments', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('reference');
+            $table->unsignedBigInteger('message_id')->nullable();
+            $table->string('original_name');
+            $table->string('mime_type');
+            $table->unsignedBigInteger('size_bytes');
         });
         Schema::create('rider_api_devices', function (Blueprint $table) {
             $table->id();
@@ -117,6 +161,9 @@ class TaxiPilotTest extends TestCase
         $this->mock(RiderApiService::class, function ($mock) {
             $mock->shouldReceive('riderForUser')->andReturnUsing(
                 fn (User $user) => (new Rider)->forceFill(['id' => $user->getKey()]),
+            );
+            $mock->shouldReceive('rider')->andReturnUsing(
+                fn (Request $request) => (new Rider)->forceFill(['id' => $request->user()->getKey()]),
             );
             $mock->shouldReceive('accountStatus')->andReturn(['allowed' => true]);
         });
@@ -647,6 +694,82 @@ class TaxiPilotTest extends TestCase
         $this->travel(2)->minutes();
         $this->asRider(12)->postJson($claim)->assertConflict();
         $this->assertDatabaseHas('taxi_trips', ['id' => $trip, 'rider_id' => null]);
+    }
+
+    public function test_passenger_and_rider_message_each_other_during_a_ride(): void
+    {
+        DB::table('users')->where('id', 1)->update([
+            'firstname' => 'Lara', 'lastname' => 'Cruz', 'device_token_food' => 'customer-token',
+        ]);
+        DB::table('rider')->where('id', 11)->update(['name' => 'Kapa Rider']);
+        DB::table('rider_api_devices')->insert(['rider_id' => 11, 'push_token' => Crypt::encryptString('rider-token')]);
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Ayala', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'IT Park', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+
+        // Nobody to talk to until a rider accepts.
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->assertJsonPath('trip.conversation_id', null)->json('trip.id');
+        $offer = $this->asRider(11)->getJson(self::DRIVER.'/state')->json('offer.id');
+        $chat = $this->asRider(11)->postJson(self::DRIVER."/offers/$offer/accept")->assertOk()->json('trip.conversation_id');
+        $this->assertNotNull($chat);
+        $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertOk()
+            ->assertJsonPath('trip.conversation_id', $chat)->assertJsonPath('trip.unread_messages', 0);
+
+        $customerChats = '/api/v1/user/conversations';
+        $riderChats = '/api/v1/rider/conversations';
+        $message = fn (string $body) => ['client_message_id' => (string) Str::uuid(), 'body' => $body];
+
+        // The passenger writes first and the rider sees it.
+        $this->asCustomer()->postJson("$customerChats/$chat/messages", $message('I am at the gate.'))->assertCreated();
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('trip.unread_messages', 1);
+        $this->asRider(11)->getJson($riderChats)->assertOk()->assertJsonCount(1, 'conversations')
+            ->assertJsonPath('conversations.0.id', $chat)
+            ->assertJsonPath('conversations.0.booking_type', 'ride')
+            ->assertJsonPath('conversations.0.trip_id', $trip)
+            ->assertJsonPath('conversations.0.delivery_id', null)
+            ->assertJsonPath('conversations.0.participant_type', 'customer')
+            ->assertJsonPath('conversations.0.title', 'Lara Cruz')
+            ->assertJsonPath('conversations.0.subtitle', 'Motor Taxi · IT Park')
+            ->assertJsonPath('conversations.0.last_message.body', 'I am at the gate.')
+            ->assertJsonPath('conversations.0.unread_count', 1)
+            ->assertJsonPath('conversations.0.can_message', true);
+        $this->asRider(11)->postJson("$riderChats/$chat/read")->assertOk();
+        $this->asRider(11)->getJson($riderChats)->assertJsonPath('conversations.0.unread_count', 0);
+
+        // The rider answers and the passenger sees it.
+        $this->asRider(11)->postJson("$riderChats/$chat/messages", $message('Two minutes away.'))->assertCreated();
+        $this->asCustomer()->getJson(self::CUSTOMER.'/trips/current')->assertJsonPath('trip.unread_messages', 1);
+        $this->asCustomer()->getJson("$customerChats/$chat")->assertOk()
+            ->assertJsonPath('conversation.rider_name', 'Kapa Rider')
+            ->assertJsonPath('messages.*.body', ['I am at the gate.', 'Two minutes away.'])
+            ->assertJsonPath('messages.*.sender_type', ['customer', 'rider']);
+
+        // Each push reaches only the other person.
+        $pushes = Queue::pushed(SendConversationMessagePush::class)->values();
+        $this->assertCount(2, $pushes);
+        DB::table('rider_api_messages')->update(['read_at' => null]);
+        $data = ['type' => 'conversation_message', 'conversation_id' => $chat, 'booking_type' => 'ride'];
+        $firebase = \Mockery::mock(FirebasePush::class);
+        $firebase->shouldReceive('send')->once()
+            ->with('rider-token', 'New message from your customer', 'I am at the gate.', $data)->andReturn('sent');
+        $firebase->shouldReceive('send')->once()
+            ->with('customer-token', 'New message from your rider', 'Two minutes away.', $data)->andReturn('sent');
+        $pushes->each(fn (SendConversationMessagePush $job) => $job->handle($firebase));
+
+        // Nobody else can read or join.
+        $this->asCustomer('test-other-customer')->getJson("$customerChats/$chat")->assertNotFound();
+        $this->asCustomer('test-other-customer')->getJson($customerChats)->assertOk()->assertJsonCount(0, 'conversations');
+        $this->asRider(12)->postJson("$riderChats/$chat/messages", $message('Hi'))->assertNotFound();
+
+        // After the ride the chat stays readable but no longer accepts messages.
+        $this->asCustomer()->postJson(self::CUSTOMER."/trips/$trip/cancel")->assertOk();
+        $this->asCustomer()->postJson("$customerChats/$chat/messages", $message('Hello?'))->assertForbidden();
+        $this->asRider(11)->postJson("$riderChats/$chat/messages", $message('Hello?'))->assertForbidden();
+        $this->asCustomer()->getJson("$customerChats/$chat")->assertOk()
+            ->assertJsonPath('conversation.can_message', false)->assertJsonCount(2, 'messages');
     }
 
     private function asCustomer(string $token = 'test-customer'): static

@@ -7,6 +7,7 @@ use App\Jobs\SendTaxiOfferPush;
 use App\Model\DeliveryDistance;
 use App\Model\Rider\Rider;
 use App\Model\Rider\RiderApiLocation;
+use App\Services\BookingConversations;
 use App\Support\DeliveryZone;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -616,6 +617,7 @@ class TaxiController
             'rider_id' => $rider, 'active_rider_id' => $rider,
             'pickup_pin' => Crypt::encryptString((string) random_int(1000, 9999)),
         ]);
+        app(BookingConversations::class)->startRide($trip->id, $rider);
 
         return $this->trip($trip->id);
     }
@@ -812,14 +814,16 @@ class TaxiController
         ] + Arr::only($route, ['distance_meters', 'duration_seconds']));
     }
 
-    private function payload(object $trip): array
+    /** @param 'rider'|'customer' $viewer */
+    private function payload(object $trip, string $viewer = 'rider'): array
     {
-        return ['id' => $trip->id, 'status' => $trip->status, 'booking' => $this->booking($trip)];
+        return ['id' => $trip->id, 'status' => $trip->status, 'booking' => $this->booking($trip)]
+            + app(BookingConversations::class)->rideSummary($trip, $viewer);
     }
 
     private function customerResponse(object $trip): JsonResponse
     {
-        $payload = $this->payload($trip);
+        $payload = $this->payload($trip, 'customer');
         unset($payload['booking']['earnings_centavos']);
         $payload['pickup_pin'] = $trip->pickup_pin ? Crypt::decryptString($trip->pickup_pin) : null;
 

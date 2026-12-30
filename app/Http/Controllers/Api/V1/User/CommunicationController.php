@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api\V1\User;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SendConversationMessagePush;
+use App\Services\BookingConversations;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,17 +16,17 @@ use Throwable;
 
 class CommunicationController extends Controller
 {
+    public function __construct(private readonly BookingConversations $chats) {}
+
     public function conversations(Request $request): JsonResponse
     {
         $conversations = DB::table('rider_api_conversations')
-            ->where('type', 'customer')
-            ->whereIn('delivery_reference', $this->ownedDeliveryReferences((int) $request->user()->id))
+            ->where(fn (Builder $query) => $this->ownedBy($query, (int) $request->user()->id))
             ->orderByDesc('last_message_at')
             ->orderByDesc('created_at')
-            ->get()
-            ->map(fn (object $conversation) => $this->conversationData($conversation));
+            ->get();
 
-        return response()->json(['conversations' => $conversations]);
+        return response()->json(['conversations' => $this->chats->present($conversations, 'customer')]);
     }
 
     public function conversation(Request $request, string $conversation): JsonResponse
@@ -33,12 +35,7 @@ class CommunicationController extends Controller
 
         return response()->json([
             'conversation' => $this->conversationData($record),
-            'messages' => DB::table('rider_api_messages')
-                ->where('conversation_id', $record->id)
-                ->orderBy('created_at')
-                ->limit(50)
-                ->get()
-                ->map(fn (object $message) => $this->messageData($message)),
+            'messages' => $this->chats->latestMessages($record),
         ]);
     }
 
@@ -50,12 +47,12 @@ class CommunicationController extends Controller
         ]);
         $paginator = DB::table('rider_api_messages')
             ->where('conversation_id', $record->id)
-            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->cursorPaginate($validated['limit'] ?? 30);
 
         return response()->json([
             'messages' => collect($paginator->items())
-                ->map(fn (object $message) => $this->messageData($message)),
+                ->map(fn (object $message) => $this->chats->message($message)),
             'next_cursor' => $paginator->nextCursor()?->encode(),
         ]);
     }
@@ -78,7 +75,7 @@ class CommunicationController extends Controller
             abort_if((int) $existing->conversation_id !== (int) $record->id, 409, 'The client message ID belongs to another conversation.');
 
             return response()->json([
-                'message' => $this->messageData($existing),
+                'message' => $this->chats->message($existing),
                 'idempotent_replay' => true,
             ]);
         }
@@ -111,9 +108,11 @@ class CommunicationController extends Controller
 
             return $id;
         });
+        // The message is saved, so a notification problem must not fail the request.
+        rescue(fn () => SendConversationMessagePush::dispatch($messageId));
 
         return response()->json([
-            'message' => $this->messageData(
+            'message' => $this->chats->message(
                 DB::table('rider_api_messages')->where('id', $messageId)->first(),
             ),
         ], 201);
@@ -179,12 +178,20 @@ class CommunicationController extends Controller
     {
         $conversation = DB::table('rider_api_conversations')
             ->where('reference', $reference)
-            ->where('type', 'customer')
-            ->whereIn('delivery_reference', $this->ownedDeliveryReferences((int) $request->user()->id))
+            ->where(fn (Builder $query) => $this->ownedBy($query, (int) $request->user()->id))
             ->first();
         abort_if(! $conversation, 404);
 
         return $conversation;
+    }
+
+    /** Limits conversations to this customer's own food and ride bookings. */
+    private function ownedBy(Builder $query, int $userId): void
+    {
+        $query->where(fn (Builder $food) => $food->where('type', 'customer')
+            ->whereIn('delivery_reference', $this->ownedDeliveryReferences($userId)))
+            ->orWhere(fn (Builder $ride) => $ride->where('type', BookingConversations::TYPE_RIDE)
+                ->whereIn('delivery_reference', DB::table('taxi_trips')->select('id')->where('customer_id', $userId)));
     }
 
     private function ownedDeliveryReferences(int $userId): Builder
@@ -209,13 +216,7 @@ class CommunicationController extends Controller
     private function assertConversationOpen(object $conversation): void
     {
         abort_if($conversation->closed_at, 409, 'This conversation is closed.');
-
-        $authorized = DB::table('rider_api_deliveries')
-            ->where('reference', $conversation->delivery_reference)
-            ->where('rider_id', $conversation->rider_id)
-            ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])
-            ->exists();
-        abort_if(! $authorized, 403, 'The authorized delivery conversation window has ended.');
+        abort_unless($this->chats->isOpen($conversation), 403, 'This booking has ended, so you can no longer send messages.');
     }
 
     /**
@@ -223,39 +224,6 @@ class CommunicationController extends Controller
      */
     private function conversationData(object $conversation): array
     {
-        return [
-            'id' => $conversation->reference,
-            'type' => $conversation->type,
-            'delivery_id' => $conversation->delivery_reference,
-            'subject' => $conversation->subject,
-            'last_message_at' => $conversation->last_message_at,
-            'closed_at' => $conversation->closed_at,
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function messageData(object $message): array
-    {
-        return [
-            'id' => $message->reference,
-            'client_message_id' => $message->client_message_id,
-            'sender_type' => $message->sender_type,
-            'body' => $message->body,
-            'status' => $message->status,
-            'delivered_at' => $message->delivered_at,
-            'read_at' => $message->read_at,
-            'created_at' => $message->created_at,
-            'attachments' => DB::table('rider_api_message_attachments')
-                ->where('message_id', $message->id)
-                ->get()
-                ->map(fn (object $attachment) => [
-                    'id' => $attachment->reference,
-                    'original_name' => $attachment->original_name,
-                    'mime_type' => $attachment->mime_type,
-                    'size_bytes' => $attachment->size_bytes,
-                ]),
-        ];
+        return $this->chats->present(collect([$conversation]), 'customer')->first();
     }
 }
