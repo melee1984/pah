@@ -205,7 +205,7 @@ class TaxiController
                 'id' => $id, 'quote_id' => $quote->id, 'customer_id' => $customer,
                 'active_customer_id' => $customer,
                 'status' => 'searching',
-                'search_deadline' => $now->copy()->addSeconds(config('taxi.search_seconds')),
+                'search_deadline' => $now->copy()->addSeconds(config('taxi.search_seconds', 180)),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
             $trip = $this->trip($id);
@@ -474,7 +474,7 @@ class TaxiController
             }
 
             $id = (string) Str::uuid();
-            $expiresAt = $now->copy()->addSeconds(config('taxi.offer_seconds'))->min(Carbon::parse($trip->search_deadline))->toDateTimeString();
+            $expiresAt = $now->copy()->addSeconds(config('taxi.offer_seconds', 30))->min(Carbon::parse($trip->search_deadline))->toDateTimeString();
             DB::table('taxi_offers')->insert([
                 'id' => $id, 'trip_id' => $trip->id, 'rider_id' => $rider,
                 'status' => 'pending', 'expires_at' => $expiresAt,
@@ -494,7 +494,7 @@ class TaxiController
             ->where('rider.active', true)
             ->whereNull('rider.archived_at')
             ->where('availability.online', true)
-            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now, config('taxi.location_max_age_minutes')))
+            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now, config('taxi.location_max_age_minutes', 12)))
             ->whereNotExists(DB::table('taxi_trips')->selectRaw('1')->whereColumn('active_rider_id', 'rider.id'))
             ->whereNotExists(DB::table('rider_api_deliveries')->selectRaw('1')->whereColumn('rider_id', 'rider.id')
                 ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed']))

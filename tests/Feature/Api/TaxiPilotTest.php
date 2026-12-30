@@ -10,6 +10,7 @@ use App\Services\FirebaseRiderPush;
 use App\Services\RiderApiService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -404,6 +405,23 @@ class TaxiPilotTest extends TestCase
         DB::table('rider_api_locations')->update(['recorded_at' => now()->subMinutes(13)]);
         $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk();
         $this->assertDatabaseCount('taxi_offers', 0);
+    }
+
+    public function test_bookings_still_search_when_the_cached_config_predates_the_timing_settings(): void
+    {
+        $this->freezeSecond();
+        config(['taxi' => Arr::except(config('taxi'), ['offer_seconds', 'search_seconds', 'location_max_age_minutes'])]);
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])->assertOk()->json('trip.id');
+
+        $this->asCustomer()->getJson(self::CUSTOMER."/trips/$trip")->assertOk()->assertJsonPath('trip.status', 'searching');
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.trip_id', $trip)
+            ->assertJsonPath('offer.expires_at', now()->addSeconds(30)->toIso8601String());
     }
 
     public function test_admin_can_review_waiting_rides_offers_and_available_drivers(): void

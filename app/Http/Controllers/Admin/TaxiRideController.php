@@ -27,7 +27,7 @@ class TaxiRideController
             ->join('taxi_driver_availability as availability', 'rider.id', '=', 'availability.rider_id')
             ->join('rider_api_locations as location', fn ($join) => $join
                 ->where('location.id', '=', RiderApiLocation::latestIdFor('rider.id')))
-            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now, config('taxi.location_max_age_minutes')))
+            ->whereBetween('location.recorded_at', RiderApiLocation::dispatchWindow($now, config('taxi.location_max_age_minutes', 12)))
             ->where('rider.active', true)
             ->whereNull('rider.archived_at')
             ->where('availability.online', true)
