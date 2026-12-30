@@ -18,6 +18,7 @@ Route::prefix('v1/taxi')->middleware('isRequest')->group(function () {
         Route::patch('availability', [TaxiController::class, 'availability']);
         Route::post('offers/{offer}/accept', [TaxiController::class, 'accept'])->whereUuid('offer');
         Route::post('offers/{offer}/decline', [TaxiController::class, 'decline'])->whereUuid('offer');
+        Route::post('trips/{trip}/claim', [TaxiController::class, 'claim'])->whereUuid('trip');
         Route::post('trips/{trip}/actions/{action}', [TaxiController::class, 'action'])
             ->whereUuid('trip')->whereIn('action', ['arrive', 'start', 'complete', 'cancel']);
     });

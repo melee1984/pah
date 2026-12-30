@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\Rider\DeliveryController as V1RiderDeliveryContr
 use App\Http\Controllers\Api\V1\Rider\OperationsController as V1RiderOperationsController;
 use App\Http\Controllers\Api\V1\Rider\ProfileController as V1RiderProfileController;
 use App\Http\Controllers\Api\V1\Rider\RiderController as V1RiderController;
+use App\Http\Controllers\Api\V1\Rider\EarningsReportController as V1RiderEarningsReportController;
 use App\Http\Controllers\Api\V1\Rider\WalletController as V1RiderWalletController;
 use Illuminate\Support\Facades\Route;
 
@@ -124,6 +125,7 @@ Route::group(['middleware' => 'isRequest'], function () {
         
             Route::get('wallet', [V1RiderWalletController::class, 'wallet']);
             Route::get('wallet/earnings', [V1RiderWalletController::class, 'earnings']);
+            Route::get('reports/earnings', V1RiderEarningsReportController::class);
             Route::get('wallet/transactions', [V1RiderWalletController::class, 'transactions']);
             Route::get('wallet/top-ups', [V1RiderWalletController::class, 'topUps']);
             Route::post('wallet/top-ups', [V1RiderWalletController::class, 'submitTopUp'])

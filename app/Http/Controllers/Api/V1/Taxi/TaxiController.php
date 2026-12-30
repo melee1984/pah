@@ -266,6 +266,7 @@ class TaxiController
         return response()->json([
             'online' => $available,
             'offer' => $offer,
+            'pending_requests' => $available && ! $trip ? $this->pendingRequests($rider) : [],
             'trip' => $trip ? $this->payload($trip) : null,
             'ride_summary' => $this->rideSummary($rider),
         ]);
@@ -299,6 +300,59 @@ class TaxiController
             });
 
         return ['today_earnings_centavos' => (int) $todayEarnings, 'activity' => $activity];
+    }
+
+    /**
+     * Every ride still looking for a rider in this rider's service areas, however far
+     * away the pickup is. The ride currently offered to this rider is left out.
+     */
+    private function pendingRequests(int $rider): array
+    {
+        $driver = $this->enrolledRider($rider);
+        $location = RiderApiLocation::query()->where('rider_id', $rider)
+            ->orderByDesc('recorded_at')->orderByDesc('id')->first();
+        $trips = DB::table('taxi_trips')
+            ->join('taxi_quotes', 'taxi_quotes.id', '=', 'taxi_trips.quote_id')
+            ->where('taxi_trips.status', 'searching')->where('taxi_trips.search_deadline', '>', now())
+            ->whereNotExists(DB::table('taxi_offers')->selectRaw('1')->whereColumn('trip_id', 'taxi_trips.id')
+                ->where('rider_id', $rider)->where('status', 'pending')->where('expires_at', '>', now()))
+            ->orderBy('taxi_trips.created_at')->orderBy('taxi_trips.id')->limit(50)
+            ->get(['taxi_trips.*', 'taxi_quotes.route']);
+
+        $requests = [];
+        foreach ($trips as $trip) {
+            $route = json_decode($trip->route, true, flags: JSON_THROW_ON_ERROR);
+            if (! $this->riderCanServe($driver, $route)) {
+                continue;
+            }
+            $opensAt = $this->reservedUntil($trip->id, $rider);
+            $requests[] = $this->booking($trip, null, true) + [
+                'pickup_distance_meters' => $location ? (int) round(1000 * app(DeliveryZone::class)->distanceKilometers(
+                    (float) $location->latitude, (float) $location->longitude,
+                    (float) $route['pickup']['latitude'], (float) $route['pickup']['longitude'],
+                )) : null,
+                'opens_at' => $opensAt?->toIso8601String(),
+            ];
+        }
+
+        return $requests;
+    }
+
+    /**
+     * The closest rider is offered a ride first. Until that first offer is answered or
+     * runs out, nobody else can claim the ride. Afterwards it is first come, first served.
+     */
+    private function reservedUntil(string $trip, int $rider): ?Carbon
+    {
+        $offers = DB::table('taxi_offers')->where('trip_id', $trip)->limit(2)->get();
+        $first = $offers->first();
+        if ($offers->count() !== 1 || (int) $first->rider_id === $rider
+            || $first->status !== 'pending' || $first->expires_at === null) {
+            return null;
+        }
+        $expiresAt = Carbon::parse($first->expires_at);
+
+        return $expiresAt->isFuture() ? $expiresAt : null;
     }
 
     private function nextOffer(int $rider): ?array
@@ -464,25 +518,61 @@ class TaxiController
             abort_unless($record->status === 'pending' && $trip->status === 'searching'
                 && $record->expires_at !== null && now()->lessThan($record->expires_at)
                 && now()->lessThan($trip->search_deadline), 409, 'This offer is no longer available.');
-            $route = DB::table('taxi_quotes')->where('id', $trip->quote_id)->value('route');
-            abort_unless($this->riderCanServe($driver, json_decode($route, true, flags: JSON_THROW_ON_ERROR)),
-                409, 'This offer is no longer available.');
-            abort_unless(DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists(), 409, 'Go online to accept offers.');
-            abort_if(DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
-                || DB::table('rider_api_deliveries')->where('rider_id', $rider)
-                    ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->lockForUpdate()->first(['id']),
-                409, 'Finish your active assignment first.');
-            DB::table('taxi_offers')->where('trip_id', $trip->id)->where('status', 'pending')->update(['status' => 'closed']);
-            DB::table('taxi_offers')->where('id', $offer)->update(['status' => 'accepted']);
-            $this->transition($trip, 'assigned', [
-                'rider_id' => $rider, 'active_rider_id' => $rider,
-                'pickup_pin' => Crypt::encryptString((string) random_int(1000, 9999)),
-            ]);
 
-            return $this->trip($trip->id);
+            return $this->assign($trip, $driver, $offer);
         }, 3);
 
         return response()->json(['trip' => $this->payload($trip)]);
+    }
+
+    /** Takes a ride from the pending list, without waiting for it to be offered. */
+    public function claim(Request $request, string $trip): JsonResponse
+    {
+        $rider = $this->driver($request);
+        $record = DB::transaction(function () use ($rider, $trip) {
+            $driver = $this->enrolledRider($rider, lock: true);
+            $record = $this->trip($trip, true);
+            if ((int) $record->active_rider_id === $rider) {
+                return $record;
+            }
+            abort_unless($record->status === 'searching' && now()->lessThan($record->search_deadline),
+                409, 'This ride is no longer available.');
+            abort_if($this->reservedUntil($trip, $rider), 409, 'This ride is being offered to a closer rider. Try again shortly.');
+            $offer = DB::table('taxi_offers')->where('trip_id', $trip)->where('rider_id', $rider)->value('id');
+            if ($offer === null) {
+                $offer = (string) Str::uuid();
+                DB::table('taxi_offers')->insert([
+                    'id' => $offer, 'trip_id' => $trip, 'rider_id' => $rider,
+                    'status' => 'pending', 'expires_at' => $record->search_deadline,
+                ]);
+            }
+
+            return $this->assign($record, $driver, $offer);
+        }, 3);
+
+        return response()->json(['trip' => $this->payload($record)]);
+    }
+
+    /** Gives a searching trip to a rider. The rider and trip rows must already be locked. */
+    private function assign(object $trip, Rider $driver, string $offer): object
+    {
+        $rider = (int) $driver->id;
+        $route = DB::table('taxi_quotes')->where('id', $trip->quote_id)->value('route');
+        abort_unless($this->riderCanServe($driver, json_decode($route, true, flags: JSON_THROW_ON_ERROR)),
+            409, 'This offer is no longer available.');
+        abort_unless(DB::table('taxi_driver_availability')->where('rider_id', $rider)->where('online', true)->exists(), 409, 'Go online to accept offers.');
+        abort_if(DB::table('taxi_trips')->where('active_rider_id', $rider)->exists()
+            || DB::table('rider_api_deliveries')->where('rider_id', $rider)
+                ->whereNotIn('current_state', ['delivered', 'cancelled', 'failed'])->lockForUpdate()->first(['id']),
+            409, 'Finish your active assignment first.');
+        DB::table('taxi_offers')->where('trip_id', $trip->id)->where('status', 'pending')->update(['status' => 'closed']);
+        DB::table('taxi_offers')->where('id', $offer)->update(['status' => 'accepted']);
+        $this->transition($trip, 'assigned', [
+            'rider_id' => $rider, 'active_rider_id' => $rider,
+            'pickup_pin' => Crypt::encryptString((string) random_int(1000, 9999)),
+        ]);
+
+        return $this->trip($trip->id);
     }
 
     public function decline(Request $request, string $offer): JsonResponse

@@ -522,6 +522,61 @@ class TaxiPilotTest extends TestCase
             ->assertJsonPath('offer.vehicle_type', 'car');
     }
 
+    public function test_far_rider_can_claim_a_pending_ride_after_the_closest_rider_had_first_chance(): void
+    {
+        $this->freezeSecond();
+        $this->asRider(11)->patchJson(self::DRIVER.'/availability', ['online' => true])->assertOk();
+        $this->asRider(12)->patchJson(self::DRIVER.'/availability', ['online' => true])
+            ->assertOk()->assertJsonPath('pending_requests', []);
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])
+            ->assertOk()->json('trip.id');
+        $claim = self::DRIVER."/trips/$trip/claim";
+
+        $first = $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer.trip_id', $trip)->assertJsonPath('pending_requests', [])->json('offer.id');
+        $pending = $this->asRider(12)->getJson(self::DRIVER.'/state')->assertOk()
+            ->assertJsonPath('offer', null)
+            ->assertJsonPath('pending_requests.0.trip_id', $trip)
+            ->assertJsonPath('pending_requests.0.destination', null)
+            ->assertJsonPath('pending_requests.0.opens_at', now()->addSeconds(20)->toIso8601String())
+            ->json('pending_requests.0');
+        $this->assertEqualsWithDelta(4675, $pending['pickup_distance_meters'], 50);
+        $this->assertArrayNotHasKey('destination_coordinates', $pending);
+        $this->asRider(12)->postJson($claim)->assertConflict();
+
+        $this->asRider(11)->postJson(self::DRIVER."/offers/$first/decline")->assertOk()
+            ->assertJsonPath('pending_requests.0.opens_at', null);
+        $this->asRider(12)->postJson($claim)->assertOk()
+            ->assertJsonPath('trip.status', 'assigned')->assertJsonPath('trip.booking.destination', 'Destination');
+        $this->asRider(12)->postJson($claim)->assertOk()->assertJsonPath('trip.id', $trip);
+        $this->asRider(11)->postJson($claim)->assertConflict();
+        $this->asRider(11)->getJson(self::DRIVER.'/state')->assertOk()->assertJsonPath('pending_requests', []);
+    }
+
+    public function test_pending_rides_can_only_be_claimed_by_free_online_riders(): void
+    {
+        $quote = $this->asCustomer()->postJson(self::CUSTOMER.'/quotes', [
+            'pickup' => ['label' => 'Pickup', 'latitude' => 10.32, 'longitude' => 123.91],
+            'destination' => ['label' => 'Destination', 'latitude' => 10.33, 'longitude' => 123.90],
+        ])->assertCreated()->json('quote_id');
+        $trip = $this->asCustomer()->postJson(self::CUSTOMER.'/trips', ['quote_id' => $quote])->assertOk()->json('trip.id');
+        $claim = self::DRIVER."/trips/$trip/claim";
+
+        $this->asRider(12)->postJson($claim)->assertConflict();
+        $this->assertDatabaseCount('taxi_offers', 0);
+        DB::table('taxi_driver_availability')->insert(['rider_id' => 12, 'online' => true, 'updated_at' => now()]);
+        DB::table('rider_api_deliveries')->insert(['rider_id' => 12, 'current_state' => 'picked_up']);
+        $this->asRider(12)->postJson($claim)->assertConflict();
+        DB::table('rider_api_deliveries')->update(['current_state' => 'delivered']);
+        $this->travel(2)->minutes();
+        $this->asRider(12)->postJson($claim)->assertConflict();
+        $this->assertDatabaseHas('taxi_trips', ['id' => $trip, 'rider_id' => null]);
+    }
+
     private function asCustomer(string $token = 'test-customer'): static
     {
         $this->app['auth']->forgetGuards();
